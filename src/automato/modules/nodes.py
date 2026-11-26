@@ -5,6 +5,7 @@ import logging
 
 from automato.core import system
 from automato.core import utils
+from automato.node import version
 
 definition = {
   'config': {
@@ -70,6 +71,8 @@ def start(entry):
     system.default_node_name: {
       'description': system.config['description'] if 'description' in system.config else '',
       'time': system.time(),
+      # Versions of node, core, python and scripting engine: shown by clients. Nodes before 1.0.0 don't send them
+      'versions': version.versions(),
     }
   }
   #OBSOLETE: if 'seen' not in entry.data:
@@ -123,10 +126,13 @@ def publish_data(entry, topic, local_metadata = None):
   for e in system.entries().values():
     last_seen[e.id] = e.last_seen
   
+  # "nodes" (descriptions and versions of the known nodes, as in ./metadata) is used by clients that load data only from here
+  nodes = entry.data['nodes'] if 'nodes' in entry.data else {}
   if not entry.config['compress']:
     entry.publish(topic, {
       'from_node': system.default_node_name,
       'time': system.time(),
+      'nodes': nodes,
       'entries': system.entries_definition_exportable(),
       'events': system.events_export(),
       'last_seen': last_seen,
@@ -136,6 +142,7 @@ def publish_data(entry, topic, local_metadata = None):
       'from_node': system.default_node_name,
       'time': system.time(),
       '+': utils.b64_compress_data({
+        'nodes': nodes,
         'entries': system.entries_definition_exportable(),
         'events': system.events_export(),
         'last_seen': last_seen,

@@ -4,6 +4,7 @@
 import unittest
 
 from automato.core import system
+from automato.core import utils
 from automato.node import node_system
 from automato.modules import scripting
 
@@ -203,6 +204,27 @@ class HealthTest(NodeTestCase):
     required = self.entry('required_one')
     system._entry_event_invoke_listeners(required, {'name': 'alive', 'params': {'value': False}, 'changed_params': {}, 'keys': {}, 'time': system.time()}, 'group')
     self.assertEqual(self.entry('dependent').health_required, {'required_one@test': 'dead'})
+
+class NodesVersionsTest(NodeTestCase):
+  entries = [
+    { 'module': 'nodes', 'config': { 'master': True, 'compress': False } },
+  ]
+
+  def test_versions_in_metadata_and_data(self):
+    from automato.core import version as core_version
+    from automato.modules import nodes
+    from automato.node import version
+    nodes.start(self.entry('nodes'))
+    expected = version.versions()
+    self.assertEqual(expected['node'], version.VERSION)
+    self.assertEqual(expected['core'], core_version.VERSION)
+    self.assertIn(expected['scripting_engine'], ['js2py', 'quickjs'])
+    metadata = [m for m in self.broker.published if m['topic'] == 'automato/metadata']
+    self.assertTrue(metadata)
+    self.assertEqual(utils.json_import(metadata[-1]['payload'])['nodes']['test']['versions'], expected)
+    nodes.publish_data(self.entry('nodes'), 'automato/data')
+    data = [m for m in self.broker.published if m['topic'] == 'automato/data']
+    self.assertEqual(utils.json_import(data[-1]['payload'])['nodes']['test']['versions'], expected)
 
 if __name__ == '__main__':
   unittest.main()

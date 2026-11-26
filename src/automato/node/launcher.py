@@ -17,6 +17,7 @@ import jstyleson
 import json
 
 from automato.node import node_system
+from automato.node import version
 
 
 def init_base():
@@ -28,7 +29,7 @@ def init_base():
     return False
   # node_system.boot() calls automato.core.system.boot(), and this initialize logging envinronment
   node_system.boot(config)
-  logging.info("\n--------------------------------------------------------------------------------\nStarting AUTOMATO node \"" + config['name'] + "\"\n--------------------------------------------------------------------------------");
+  logging.info("\n--------------------------------------------------------------------------------\nStarting AUTOMATO node \"" + config['name'] + "\" (" + version.versions_string() + ")\n--------------------------------------------------------------------------------");
   return True
   
 def init_env():
@@ -62,6 +63,7 @@ def init_config():
   parser.add_argument('-p', '--mqtt-payload', dest='payload', metavar='payload', required = False, help = 'The payload to send in sender mode. See --mqtt-topic')
   parser.add_argument('-q', '--mqtt-qos', dest='qos', type=int, metavar='qos', required = False, help = 'The qos of the message to be sent in sender mode. See --mqtt-topic')
   parser.add_argument('--mqtt-retain', dest='retain', action='store_true', required = False, help = 'The retain flag of the message to be sent in sender mode. See --mqtt-topic')
+  parser.add_argument('--version', action='version', version = 'automato-node ' + version.VERSION + ' (core ' + version.core_version.VERSION + ')')
   parser.add_argument('--test', dest='test', nargs="?", const="*", help = 'Start test suite (you can specifify a test id to execute only that one)')
   #action='store_true', 
   args = parser.parse_args()

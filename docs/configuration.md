@@ -102,6 +102,7 @@ automato-node.sh -c FILE --test [TEST_NAME]
 |---|---|
 | `-c`, `--config` | Configuration file |
 | `-r`, `--reset` | Start without the saved entry data |
+| `--version` | Print the versions of the node and of the core, and exit |
 | `--mqtt-client-id` | Fixed client id |
 | `--mqtt-client-id-prefix` | Client id prefix (a random suffix is added) |
 | `-t`, `--mqtt-topic` | Sender mode: connect, publish this topic, exit. With `-p` (payload), `-q` (qos), `--mqtt-retain` |
