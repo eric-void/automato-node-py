@@ -29,7 +29,7 @@ RUN pip install --no-cache-dir 'Js2Py @ git+https://github.com/a-j-albert/Js2Py.
     && pip install --no-cache-dir -r requirements-all.txt \
     && pip install --no-cache-dir -r /opt/automato/automato-core-py/requirements.txt \
     && pip install --no-cache-dir -r /opt/automato/automato-core-py/requirements-quickjs.txt \
-    && pip install --no-cache-dir selenium pygsheets \
+    && pip install --no-cache-dir pygsheets \
     && python -c "import js2py, quickjs; from PyNUTClient import PyNUT; import solaredge_modbus, telegram.ext; js2py.eval_js('1 + 1'); quickjs.Context().eval('1 + 1')"
 
 ENV PYTHONPATH=/opt/automato/automato-node-py/src:/opt/automato/automato-core-py/src

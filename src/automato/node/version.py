@@ -11,7 +11,7 @@ import platform
 from automato.core import version as core_version
 from automato.core import scripting_js
 
-VERSION = '1.0.0'
+VERSION = '1.0.1'
 
 def versions():
   """
