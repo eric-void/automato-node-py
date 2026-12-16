@@ -1,6 +1,7 @@
 # require python3
 # -*- coding: utf-8 -*-
 
+import time
 import unittest
 
 from automato.core import system
@@ -130,6 +131,54 @@ class ZigbeeEventsTest(NodeTestCase):
     inputs = self.capture('z_button', 'input')
     self.receive('zigbee2mqtt/button1', {'action': 'single', 'battery': 100})
     self.assertEqual(inputs, [{'value': 1, 'temporary': True, 'channel': 'single', 'x_duration': -1}])
+
+class ZigbeeStaleDataTest(NodeTestCase):
+  """
+  At startup zigbee2mqtt publishes the cached state of every device (not retained): the last values of a dead sensor must not arrive as fresh measurements
+  """
+  entries = [
+    { 'module': 'zigbee2mqtt', 'config': { 'zigbee2mqtt-stale-data-timeout': '1h' } },
+    { 'device': 'z_temp', 'caption': 'Temp', 'device_type': 'zigbee_temperature', 'zigbee_id': 'temp1' },
+    { 'device': 'z_temp_nocheck', 'caption': 'Temp', 'device_type': 'zigbee_temperature', 'zigbee_id': 'temp2', 'zigbee_stale_data_timeout': 0 },
+    { 'device': 'z_door', 'caption': 'Door', 'device_type': 'zigbee_contact', 'zigbee_id': 'door1' },
+  ]
+
+  capture = ZigbeeEventsTest.capture
+
+  def last_seen(self, ago):
+    return int((time.time() - ago) * 1000)
+
+  def test_recent_measurements_are_used(self):
+    temperature, humidity, battery = self.capture('z_temp', 'temperature'), self.capture('z_temp', 'humidity'), self.capture('z_temp', 'battery')
+    self.receive('zigbee2mqtt/temp1', {'temperature': 20.5, 'humidity': 50, 'battery': 90, 'last_seen': self.last_seen(60)})
+    self.assertEqual(temperature, [{'value': 20.5}])
+    self.assertEqual(humidity, [{'value': 50}])
+    self.assertEqual(battery, [{'value': 90}])
+
+  def test_stale_measurements_are_ignored(self):
+    temperature, humidity, battery = self.capture('z_temp', 'temperature'), self.capture('z_temp', 'humidity'), self.capture('z_temp', 'battery')
+    self.receive('zigbee2mqtt/temp1', {'temperature': 28.1, 'humidity': 50, 'battery': 40, 'last_seen': self.last_seen(2 * 3600)})
+    self.assertEqual(temperature, [])
+    self.assertEqual(humidity, [])
+    self.assertEqual(battery, [])
+    self.assertIsNone(system.entry_event_get('z_temp', 'temperature', keys = ['value']))
+
+  def test_measurements_without_last_seen_are_used(self):
+    temperature = self.capture('z_temp', 'temperature')
+    self.receive('zigbee2mqtt/temp1', {'temperature': 20.5})
+    self.assertEqual(temperature, [{'value': 20.5}])
+
+  def test_check_disabled_per_entry(self):
+    temperature = self.capture('z_temp_nocheck', 'temperature')
+    self.receive('zigbee2mqtt/temp2', {'temperature': 28.1, 'last_seen': self.last_seen(2 * 3600)})
+    self.assertEqual(temperature, [{'value': 28.1}])
+
+  def test_stale_states_are_used(self):
+    # The last known state is still useful (measurements in the same payload are ignored)
+    contact, battery = self.capture('z_door', 'contact'), self.capture('z_door', 'battery')
+    self.receive('zigbee2mqtt/door1', {'contact': True, 'battery': 90, 'last_seen': self.last_seen(2 * 3600)})
+    self.assertEqual(contact, [{'value': 1}])
+    self.assertEqual(battery, [])
 
 class ScriptingTest(NodeTestCase):
   entries = [
