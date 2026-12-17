@@ -17,7 +17,7 @@ Options shown below are the defaults, from the `definition` at the top of each m
 | Presence and location | [presence](#presence), [net_sniffer](#net_sniffer), [net_sniffer_scapy](#net_sniffer_scapy), [owrtwifi2mqtt](#owrtwifi2mqtt), [room_assistant](#room_assistant), [location_owntracks](#location_owntracks) |
 | Network | [net](#net), [net_ping](#net_ping), [net_probe](#net_probe), [speedtest](#speedtest), [http-request](#http-request) |
 | Messaging | [telegram](#telegram), [notifications-webpush](#notifications-webpush) |
-| Data | [history](#history), [influxdb](#influxdb) |
+| Data | [history](#history), [influxdb](#influxdb), [weather_forecast](#weather_forecast) |
 
 ---
 
@@ -285,3 +285,23 @@ Writes every event to daily TSV files, one per entry (`<entry>-<date>.tsv`), in 
 ### influxdb
 
 *Requirements.* Writes events to InfluxDB 2 (`influxdb_url`, `influxdb_org`, `influxdb_bucket`, `influxdb_token`; a second destination with the `influxdb2_*` options). Needs `listen_all_events`. Option: `ignore_events`.
+
+### weather_forecast
+
+*Requirements.* Weather forecast of a place, from a provider, published in a common format on `weather/forecast` (retained) with the `weather` event; `weather/forecast/get` (action `weather-get`) publishes the last one again. The client shows it with the `weather` widget.
+
+```json
+{ "module": "weather_forecast", "config": { "provider": "meteoam", "latitude": 44.295, "longitude": 11.892, "location": "Faenza", "link": "https://www.meteoam.it/it/meteo-citta/faenza" } }
+```
+
+| Option | Default | Description |
+|---|---|---|
+| `provider` | `meteoam` | `meteoam` (Aeronautica Militare, no key) or `meteoblue` (Forecast API, needs `apikey`) |
+| `latitude`, `longitude` | | Required |
+| `elevation`, `timezone` | none, `Europe/Rome` | meteoblue only |
+| `apikey` | | meteoblue only. The free key (non commercial) has a yearly quota of credits |
+| `location`, `link` | | Caption of the place and page of its forecast, for the clients |
+| `hourly_hours` | `72` | Hours of the hourly forecast |
+
+It's fetched every 30 minutes with meteoam and every 12 hours with meteoblue, unless `run_interval` or `run_cron` is given for `./forecast`. The payload has `daily` and `hourly` lists, and at the top the `condition` and `temperature` of the current hour and `temperature_min`/`temperature_max` of today. `condition` is one of `CONDITIONS` in the module (`clear`, `partly-cloudy`, `light-rain`, `thunderstorm`, `fog`...); `is_day` tells day and night icons apart; `icon_source` is the code of the provider. Temperatures in °C, wind in km/h, precipitation in mm. A failed request publishes nothing (the last forecast stays).
+

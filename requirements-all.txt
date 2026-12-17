@@ -12,6 +12,7 @@
 -r src/automato/modules/nut-requirements.txt
 #-r src/automato/modules/rf_listener-requirements.txt
 -r src/automato/modules/speedtest-requirements.txt
+-r src/automato/modules/weather_forecast-requirements.txt
 -r src/automato/modules/telegram-requirements.txt
 -r src/automato/modules/influxdb-requirements.txt
 -r src/automato/modules/solaredge_modbus_tcp-requirements.txt
