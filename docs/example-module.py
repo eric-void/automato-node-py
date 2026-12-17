@@ -107,7 +107,7 @@ definition = {
   # Sono riportati come valori di default per gli altri livelli di notify (publish, subscribe...)
   'notify_type': 'core', # Usato per la notifica "notify/NOTIFY_TYPE/NOTIFY_LEVEL/TOPIC". Default: 'unknown'
   'notify_level': 'debug|info|warn|error|critical', # Usato per la notifica "notify/NOTIFY_TYPE/NOTIFY_LEVEL/TOPIC". Default: 'info'
-  'notify_change_level': '...', 
+  'notify_change_level': '...', # Default per tutti i topic: un notify_if del topic che imposta notify_level vince su questo (vedi sotto)
   'event_keys': ['...'], # I nomi dei parametri degli eventi che permettono di discriminare eventi diversi, con lo stesso nome. La cache degli eventi (per event_get) e il changed_params dipendono da questo. Il default è ['port', 'channel']. Ad esempio event_get('x.output(js:params['port'] == '1') deve dare un risultato diverso (e cachato a parte) di params['port'] == '2'.
 
   # [L.2]
@@ -163,10 +163,12 @@ definition = {
       'notify_handler': 'jsf:let output = '';[...]; return output + "."', # Chiama il metodo specificato, con i parametri "def as_string(entry, topic, payload):" (payload se è un dict è wrappato da PayloadDict, che supporta i formattatori)
       'notify_type': '', # Se specificato, usa questo invece di metadata['notify_type'] 
       'notify_level': '', # Se specificato, usa questo invece di metadata['notify_level'] 
-      'notify_change_level': '', # Usa questo livello se il payload del topic cambia rispetto al precedente
+      'notify_change_level': '', # Usa questo livello se il payload del topic cambia rispetto al precedente (ma non se un notify_if che matcha imposta notify_level senza notify_change_level: vince il notify_if)
       'notify_change_duration': '30m', # Se specificato, se il payload cambia usa notify_change_level, poi per almeno X tempo non lo usa piu' (usa il notify_level standard)
       'notify_if': {
-        "js:payload == 'Offline'": { 'notify_level': 'warn', 'notify_type': ..., 'notify': ..., 'notify_handler': ..., 'notify_next_level': ... }, # notify_next_level si può usare solo in notify_if: nel caso l'espressione sia matchata, usa il livello specificato per il messaggio SUCCESSIVO },
+        "js:payload == 'Offline'": { 'notify_level': 'warn', 'notify_change_level': ..., 'notify_type': ..., 'notify': ..., 'notify_handler': ..., 'notify_next_level': ... }, # notify_next_level si può usare solo in notify_if: nel caso l'espressione sia matchata, usa il livello specificato per il messaggio SUCCESSIVO },
+        # Precedenza del livello: notify_next_level (del messaggio precedente) > notify_change_level (se il testo cambia) > notify_level > 'info'.
+        # Se il notify_if imposta notify_level ma non notify_change_level, il notify_change_level della definizione (o della root) non si usa: vale il notify_level del notify_if anche se il testo cambia.
         "js:payload['x'] > 0": { ... }
       },
       
