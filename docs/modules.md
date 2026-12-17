@@ -15,7 +15,7 @@ Options shown below are the defaults, from the `definition` at the top of each m
 | Automation | [toggle](#toggle), [scheduler](#scheduler), [clock](#clock), [astral, astral2](#astral-astral2) |
 | Devices | [shelly](#shelly), [tasmota](#tasmota), [zigbee2mqtt](#zigbee2mqtt), [nut](#nut), [solaredge_modbus_tcp](#solaredge_modbus_tcp), [rf_listener, rf2mqtt_listener](#rf_listener-rf2mqtt_listener) |
 | Presence and location | [presence](#presence), [net_sniffer](#net_sniffer), [net_sniffer_scapy](#net_sniffer_scapy), [owrtwifi2mqtt](#owrtwifi2mqtt), [room_assistant](#room_assistant), [location_owntracks](#location_owntracks) |
-| Network | [net](#net), [net_ping](#net_ping), [speedtest](#speedtest), [http-request](#http-request) |
+| Network | [net](#net), [net_ping](#net_ping), [net_probe](#net_probe), [speedtest](#speedtest), [http-request](#http-request) |
 | Messaging | [telegram](#telegram), [notifications-webpush](#notifications-webpush) |
 | Data | [history](#history), [influxdb](#influxdb) |
 
@@ -225,6 +225,25 @@ WAN connection monitoring for a router: WAN IP (`net/wan-ip`), external IP (`net
 ### net_ping
 
 *Requirements.* Ping through [icmplib](https://github.com/ValentinBELYN/icmplib), used by other modules. Options: `ping_timeout`, `ping_retry`, `ping_privileged`.
+
+### net_probe
+
+Checks every few seconds that a device answers on the network, to know quickly when it stops working (a camera with a cut cable, a router without power). Installed on entries with a `net_probe` definition; every device has its own thread. A check is a TCP connection, or an RTSP `OPTIONS` / HTTP `HEAD` request: any answer of the service (even `401 Unauthorized`) is good, so no credentials are needed, and a device that keeps the connection while its service is frozen is detected too.
+
+```json
+"net_probe": { "host": "192.168.1.241", "protocol": "rtsp", "port": 80, "path": "/ch0_0.264", "down_time": "30s", "quiet": ["tue 02:00-04:00"], "quiet_down_time": "5m" }
+```
+
+| Option | Default | Description |
+|---|---|---|
+| `interval` | `5` | Seconds between two checks |
+| `timeout` | `2` | Seconds, for the connection and for the answer |
+| `down_failures`, `down_time` | `3`, `15s` | The device is down after this many consecutive failed checks, spanning at least this time |
+| `up_successes` | `2` | Consecutive good checks to be up again |
+| `publish_every` | `10m` | Publish the state again even if not changed |
+| `groups` | `{}` | Module config only: `{ NAME: { "caption": "...", "entries": [...] } }`, a group is down when all its entries are down |
+
+In the entry definition, besides `host`, `protocol` (`tcp`, `rtsp`, `http`), `port` (default 554 for RTSP, 80 for HTTP) and `path`, every option above can be overridden, and `quiet` lists time windows (`mon..sun` or `*`, local time) where `quiet_down_time` is used instead of `down_time` (for a scheduled reboot). The entry publishes `@/reachable` with the `reachable` event (`value`, `changed`, `glitch`, `quiet`, `failures`, `duration`, `latency_ms`, `error`): a `critical` notification when the device goes down, `warn` when it answers again, `info` for a failure streak too short to be a down (a glitch, published to measure false positives). Groups are published on `home/net_probe/group` (event `reachable` with `port` = group name), `critical` when all the devices are down. The `reachable` event is separate from `connected` (`net_sniffer`, `health`), so the two kinds of detection don't interfere.
 
 ### speedtest
 
