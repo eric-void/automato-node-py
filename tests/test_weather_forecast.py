@@ -26,6 +26,11 @@ def meteoam_fixture():
 # 2026-12-17 16:30 UTC (17:30 in Italy)
 NOW = 1797525000
 
+def meteoblue_fixture():
+  # Response of my.meteoblue.com (basic-1h_basic-day, timeformat=timestamp_utc, timezone=Europe/Rome) for Faenza, 2026-12-17 21:13 UTC
+  with open(os.path.join(FIXTURES, 'weather_meteoblue.json')) as f:
+    return json.load(f)
+
 # Built from the meteoblue OpenAPI schema (basic-1h_basic-day, timeformat=timestamp_utc): not a real response
 METEOBLUE_RESPONSE = {
   'metadata': { 'name': '', 'latitude': 44.29, 'longitude': 11.88, 'height': 35, 'timezone_abbrevation': 'CET', 'utc_timeoffset': 1.0, 'modelrun_utc': '2026-12-17 00:00', 'modelrun_updatetime_utc': '2026-12-17 05:12' },
@@ -87,6 +92,21 @@ class WeatherParseTest(unittest.TestCase):
     self.assertEqual(r['daily'][0], { 'date': '2026-12-17', 'time': 1797462000, 'condition': 'light-rain', 'is_day': True, 'icon_source': 12,
       'temperature_min': 0, 'temperature_max': 8, 'precipitation_probability': 70, 'precipitation': 1.6, 'wind_speed': 18, 'predictability': 80 })
     self.assertEqual(r['daily'][1]['date'], '2026-12-18')
+
+  def test_meteoblue_real_response(self):
+    # 2026-12-17 21:30 UTC
+    now = 1797543000
+    r = weather_forecast.parse_meteoblue(meteoblue_fixture(), now, 24)
+    self.assertEqual(r['model_time'], 1797542003)
+    # Days start at the local midnight (data_day times are at 05:00 UTC)
+    self.assertEqual([(d['date'], d['time']) for d in r['daily'][0:2]], [('2026-12-17', 1797462000), ('2026-12-18', 1797548400)])
+    self.assertEqual(len(r['daily']), 7)
+    self.assertEqual(r['daily'][0], { 'date': '2026-12-17', 'time': 1797462000, 'condition': 'light-rain', 'is_day': True, 'icon_source': 16,
+      'temperature_min': 2, 'temperature_max': 8, 'precipitation_probability': 36, 'precipitation': 0.4, 'wind_speed': 2, 'predictability': 70 })
+    self.assertEqual(r['hourly'][0], { 'time': 1797541200, 'condition': 'showers', 'is_day': False, 'icon_source': 31, 'temperature': 7, 'temperature_perceived': 6,
+      'humidity': 94, 'pressure': 1020, 'precipitation_probability': 65, 'precipitation': 0.1, 'wind_speed': 1, 'wind_direction': 126 })
+    self.assertEqual(len(r['hourly']), 25)
+    self.assertTrue(all(x['condition'] in weather_forecast.CONDITIONS for x in r['hourly'] + r['daily']))
 
   def test_meteoblue_local_times(self):
     data = json.loads(json.dumps(METEOBLUE_RESPONSE))

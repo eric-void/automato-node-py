@@ -342,7 +342,10 @@ def parse_meteoblue(data, now, hourly_hours = 72):
   metadata = data.get('metadata', {})
   offset_h = _number(metadata.get('utc_timeoffset')) or 0
   run = metadata.get('modelrun_utc')
-  if isinstance(run, str):
+  if _number(run) is not None:
+    # timestamp_utc
+    result['model_time'] = int(run)
+  elif isinstance(run, str):
     try:
       result['model_time'] = int(datetime.datetime.strptime(run[0:16], '%Y-%m-%d %H:%M').replace(tzinfo = datetime.timezone.utc).timestamp())
     except ValueError:
@@ -374,8 +377,12 @@ def parse_meteoblue(data, now, hourly_hours = 72):
   for i, t in enumerate(dday.get('time', [])):
     code = series(dday, 'pictocode', i)
     ts = _meteoblue_time(t, offset_h)
-    # With timestamps, a day is at its local midnight (or at the UTC one): one hour more is still in the local date
+    # With timestamps, a day is at a time of the local day (05:00 UTC for Europe/Rome): one hour more is still in the local date
     date = t[0:10] if isinstance(t, str) else datetime.datetime.fromtimestamp(ts + offset_h * 3600 + 3600, datetime.timezone.utc).strftime('%Y-%m-%d')
+    # The day starts at its first hourly value (the local midnight)
+    start = series(dday, 'indexto1hvalues_start', i)
+    if isinstance(start, int) and 0 <= start < len(hourly_all):
+      ts = hourly_all[start]['time']
     day = { 'date': date, 'time': ts, 'condition': METEOBLUE_CONDITIONS_DAY.get(code), 'is_day': True, 'icon_source': code }
     _set(day, 'temperature_min', _round(series(dday, 'temperature_min', i)))
     _set(day, 'temperature_max', _round(series(dday, 'temperature_max', i)))
