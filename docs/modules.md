@@ -52,12 +52,17 @@ Tracks the health of every local entry and publishes it on `<entry_topic>/health
 | Option | Default | Description |
 |---|---|---|
 | `health-dead-disconnected-timeout` | `1m` | Disconnected for this time means dead (`0` disables the check) |
+| `health-dead-start-timeout` | `10m` | When the node starts, an entry with no news within this time (or its own timeout, if longer) is dead; `0` disables the check |
 | `health-alive-on-message` | `true` | Any message makes the entry alive |
 | `health-dead-message-timeout` | (off) | No messages for this time means dead |
 | `health-idle-time` | `6h` | Time after which an alive entry with no news is idle |
 | `health-check_interval-multiplier` | `2` | Tolerance on `run_interval`/`check_interval` |
 
-The first three options can also be set in the `config` of a single entry. `health/status` publishes the state of all entries (every 10 minutes and on `health/status/get`).
+The first four options can also be set in the `config` of a single entry.
+
+By default only the changes between working (`alive`, `idle`) and not working (`dead`, `failure`) are published (`health-publish: major` of the entry; `always` and `never` are the alternatives), compared with the last health published. The one retained on the broker is read when the node starts: a problem solved while the node was stopped is cleared as soon as the entry gives signs of life, and a problem still present is not notified again.
+
+`health/status` publishes the state of all entries (every 10 minutes and on `health/status/get`).
 
 ### notifications
 
@@ -266,6 +271,8 @@ In the entry definition, besides `host`, `protocol` (`tcp`, `rtsp`, `http`), `po
 | `token` | Bot token (from BotFather) |
 | `notifications_client_id` | Driver name for notification subscriptions (`telegram`) |
 | `quick_commands` | Let chats query topics with short commands |
+| `icons` | Icon at the beginning of notifications, by level (default: ⚪ `debug`, 🔵 `info`, 🟠 `warn`, 🔴 `error`, 🚨 `critical`); `{}` disables them |
+| `ip_level` | Notifications of this level or higher (default `warn`) contain the last known IP address of the device, from the `connected` event of `net_sniffer`; empty disables it |
 | `threshold_level`, `threshold_max`, `threshold_duration`, `threshold_duration_max` | Anti-flood: above `threshold_max` messages of at least `threshold_level` in `threshold_duration`, messages are collapsed |
 
 In a chat, `/help` lists the commands and `/notify_sub <level>/<topic>` subscribes the chat to notifications: `/notify_sub warn_` sends warnings and higher levels, `_` stands for any.
@@ -285,6 +292,8 @@ Writes every event to daily TSV files, one per entry (`<entry>-<date>.tsv`), in 
 ### influxdb
 
 *Requirements.* Writes events to InfluxDB 2 (`influxdb_url`, `influxdb_org`, `influxdb_bucket`, `influxdb_token`; a second destination with the `influxdb2_*` options). Needs `listen_all_events`. Option: `ignore_events`.
+
+Events are written every minute. If the server can't be reached (or refuses the request, for example for a wrong token) they are kept in memory and written when it works again, up to `influxdb_queue_max` events for each destination (default `200000`, then the older ones are lost). They are not saved on disk: events waiting when the node stops are lost. Events refused because of their data (for example a field type conflict) are logged and discarded.
 
 ### weather_forecast
 

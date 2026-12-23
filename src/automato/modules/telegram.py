@@ -46,6 +46,8 @@ definition = {
     "threshold_max": 6,
     "threshold_duration": "4h",
     "threshold_duration_max": "12h",
+    "icons": { "debug": "\u26aa", "info": "\U0001f535", "warn": "\U0001f7e0", "error": "\U0001f534", "critical": "\U0001f6a8" }, # Icon at the beginning of notifications, by level. Use {} to disable
+    "ip_level": "warn", # Notifications of this level (or higher) contain the ip address of the device, if known. Use "" to disable
     "reduce_http_log": True, # Hide INFO logs of httpx/httpcore (a line for each request to telegram servers)
     "send_timeout": 30, # Max seconds to wait for a message to be sent
     "api_base_url": "", # Bot API server (default: "https://api.telegram.org/bot"; used by tests)
@@ -262,10 +264,32 @@ def notifications_send(entry, driver, chat_id, pattern, topic, message, notify_l
           _send(entry, chat_id, _("Started collapsing messages..."))
           
         if entry.threshold_collapsed[chat_id]:
-          entry.threshold_queue_collapsed[chat_id].append([system.time(), notify_level, topic, message])
+          entry.threshold_queue_collapsed[chat_id].append([system.time(), notify_level, topic, notification_text(entry, topic, message, notify_level)])
           return
     
-    _send(entry, chat_id, message + " " + _("({level} notification from {f})").format(f = topic, level = notify_level))
+    _send(entry, chat_id, notification_text(entry, topic, message, notify_level))
+
+def notification_text(entry, topic, message, notify_level):
+  """
+  Text of a notification: icon of the level (to recognize problems at a glance), message, ip address of the device (if known, from "ip_level" up), level and topic
+  """
+  icon = entry.config['icons'][notify_level] if isinstance(entry.config['icons'], dict) and notify_level in entry.config['icons'] else ''
+  ip = notification_ip(topic) if entry.config['ip_level'] in notifications_levels and notify_level in notifications_levels and notifications_levels[notify_level] >= notifications_levels[entry.config['ip_level']] else None
+  return (icon + ' ' if icon else '') + message + (' [' + ip + ']' if ip else '') + ' ' + _("({level} notification from {f})").format(f = topic, level = notify_level)
+
+def notification_ip(topic):
+  """
+  Last known ip address of the entry publishing the topic (@see net_sniffer: a disconnected device has only prev_ip_address)
+  """
+  try:
+    publishers = system.entries_publishers_of(topic)
+    for entry_id in publishers:
+      ip = system.entry_event_get(publishers[entry_id]['entry'], 'connected', keys = ['ip_address', 'prev_ip_address'])
+      if ip and (ip[0] or ip[1]):
+        return str(ip[0] or ip[1])
+  except Exception:
+    logging.exception("TELEGRAM> error looking for the ip address of {topic}".format(topic = topic))
+  return None
 
 def threshold_queue_collapsed_send(entry, chat_id, summary = True, messages = True, reset = True):
   if chat_id in entry.threshold_queue_collapsed and len(entry.threshold_queue_collapsed[chat_id]):
@@ -292,7 +316,7 @@ def threshold_queue_collapsed_send(entry, chat_id, summary = True, messages = Tr
     
     if messages:
       for x in entry.threshold_queue_collapsed[chat_id]:
-        telegram_buffsend(_b, utils.strftime(x[0]) + "> " + x[3] + " " + _("({level} notification from {f})").format(f = x[2], level = x[1]))
+        telegram_buffsend(_b, utils.strftime(x[0]) + "> " + x[3])
 
     telegram_buffsend(_b)
     

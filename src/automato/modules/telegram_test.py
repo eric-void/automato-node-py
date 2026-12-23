@@ -134,8 +134,8 @@ def test_run(entries):
 
   # notification sent by a node thread (not the telegram loop)
   module.notifications_send(entry, 'telegram', CHAT_ID, '#', 'some/topic', 'hello', 'info')
-  m = fake.wait_sent(lambda m: m['text'].startswith('hello'))
-  test.assertx('t2-notification', assertEq = [(m, {'chat_id': CHAT_ID, 'text': 'hello (info notification from some/topic)', 'reply_to': None})])
+  m = fake.wait_sent(lambda m: 'hello' in m['text'])
+  test.assertx('t2-notification', assertEq = [(m, {'chat_id': CHAT_ID, 'text': '\U0001f535 hello (info notification from some/topic)', 'reply_to': None})])
 
   fake.push_command('/help')
   m = fake.wait_sent(lambda m: '/notify_sub' in m['text'])
@@ -151,7 +151,7 @@ def test_run(entries):
   for i in range(2, 5):
     module.notifications_send(entry, 'telegram', CHAT_ID, '#', 'some/topic', 'hello' + str(i), 'info')
   m = fake.wait_sent(lambda m: m['text'] == 'Started collapsing messages...', timeout = 2)
-  n = fake.wait_sent(lambda m: m['text'].startswith('hello4'), timeout = 1)
+  n = fake.wait_sent(lambda m: 'hello4' in m['text'], timeout = 1)
   test.assertx('t5-collapsing', assertEq = [(m is not None and n is None, True)])
 
   fake.push_command('/collapsed')
