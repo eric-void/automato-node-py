@@ -151,3 +151,17 @@ class HealthStartTimeoutTest(HealthTestCase):
     # A disconnection uses the normal timeout
     self.receive('device/dev/disconnected', {})
     self.assertAlmostEqual(checker['dev@test'][0] - system.time(), 60, delta = 5)
+
+class HealthQueueDelayTest(HealthTestCase):
+  entries = [ { 'module': 'health', 'config': { 'health-checker-secs': .05 } }, device('dev') ]
+
+  def test_delay_of_the_queue_is_in_ms(self):
+    # 500 ms of delay in the queue add 1 second, not 1000
+    from unittest import mock
+    now = system.time()
+    self.entry('health').health_publish_checker['device/dev/state'] = { 'dev@test': { 'last_published': now - 100, 'interval': 60 } }
+    with mock.patch.object(system.broker(), 'queueDelay', lambda: 500):
+      end = time.time() + 3
+      while not self.entry('dev').health_publish and time.time() < end:
+        time.sleep(.05)
+    self.assertEqual(self.entry('dev').health_publish['device/dev/state'][3], 1)

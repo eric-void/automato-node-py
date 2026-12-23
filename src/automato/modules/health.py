@@ -324,7 +324,7 @@ def _health_checker_timer(entry):
           entry.health_dead_checker = { entry_id: entry.health_dead_checker[entry_id] for entry_id in entry.health_dead_checker if entry_id not in timeouts }
       
         # health_publish_checker
-        delay = system.broker().queueDelay() * 2 if not system.test_mode else 0
+        delay = system.broker().queueDelay() / 1000 * 2 if not system.test_mode else 0
         for t in list(entry.health_publish_checker):
           for e in list(entry.health_publish_checker[t]):
             if entry.health_publish_checker[t][e]['last_published'] > 0 and now - entry.health_publish_checker[t][e]['last_published'] > entry.health_publish_checker[t][e]['interval'] + delay:

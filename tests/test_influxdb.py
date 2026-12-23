@@ -141,6 +141,22 @@ class InfluxdbTest(NodeTestCase):
     self.run_module()
     self.assertEqual((self.values(), self.values(self.influx2)), ([1], [1]))
 
+  def test_last_events_are_written_on_destroy(self):
+    self.send(1)
+    self.e.module.destroy(self.e)
+    self.assertEqual(self.values(), [1])
+    self.send(2) # The old handler must not collect events anymore
+    self.run_module()
+    self.assertEqual(self.values(), [1])
+
+  def test_destroy_does_not_wait_a_failing_server(self):
+    self.influx.status = 500
+    self.send(1)
+    self.run_module()
+    requests = self.influx.requests
+    self.e.module.destroy(self.e)
+    self.assertEqual(self.influx.requests, requests)
+
   def test_event_keys_are_not_changed(self):
     from automato.core import system
     data = {'name': 'x', 'time': system.time(), 'params': {'value': 1, 'temporary': True}, 'changed_params': {}, 'keys': {}}

@@ -11,6 +11,7 @@ import subprocess
 
 from automato.core import system
 from automato.core import utils
+from automato.node import node_system as node
 
 definition = {
   'config': {
@@ -140,7 +141,13 @@ def on_get_ips(entry, subscribed_message):
   publish_wan_ip(entry, entry.topic('./wan-ip'), None)
 
 def publish_external_ip(entry, topic_rule, topic_definition):
-  entry.publish('./external-ip', { 'external-ip': requests.get(entry.config['external-ip-http-service']).text, 'time': system.time() })
+  try:
+    response = requests.get(entry.config['external-ip-http-service'], timeout = 20)
+    response.raise_for_status()
+    entry.publish('./external-ip', { 'external-ip': response.text.strip(), 'time': system.time() })
+  except requests.RequestException as e:
+    # Usually the connection is down: the last known address is still the published one
+    logging.error("#{id}> failed detecting external ip: {e}".format(id = entry.id, e = repr(e)))
   
 def publish_wan_ip(entry, topic_rule, topic_definition):
   if entry.config['wan-ip-detect-method'] == 'if':
@@ -164,7 +171,7 @@ def publish_wan_ip(entry, topic_rule, topic_definition):
       entry.publish('./wan-ip', { 'wan-ip': 'N/A', 'error': 'NOT-DETECTED', 'time': system.time() })
 
   elif entry.config['wan-ip-detect-method'] == 'module':
-    ip = system.entry_invoke(entry.config['wan-ip-module'], entry.config['wan-ip-method'], topic_rule, topic_definition)
+    ip = node.entry_invoke(entry.config['wan-ip-module'], entry.config['wan-ip-method'], topic_rule, topic_definition)
     if ip:
       entry.publish('./wan-ip', { 'wan-ip': ip, 'time': system.time() })
     else:
@@ -230,9 +237,11 @@ def on_wan_reconnect(entry, subscribed_message):
     except:
       logging.exception("Failed executing wan-ip-ifrenew-command")
     entry.publish('./wan-reconnect/response', "Failed reconnection")
+    return
   
   elif entry.config['wan-ip-detect-method'] == 'module' and entry.config['wan-ip-reconnect-method']:
-    system.entry_invoke(entry.config['wan-ip-module'], entry.config['wan-ip-reconnect-method'], '', {})
+    node.entry_invoke(entry.config['wan-ip-module'], entry.config['wan-ip-reconnect-method'], '', {})
+    return
 
   entry.publish('./wan-reconnect/response', "WAN reconnection unsupported")
   
@@ -248,6 +257,9 @@ def publish_bandwidth(entry, topic_rule, topic_definition):
   seconds = utils.read_duration(entry.config['bandwidth_check_time'])
   system.sleep(seconds)
   data2 = _bandwidth_proc_net_dev_data(entry.config)
+  if not data2:
+    entry.publish('', { 'error': 'error getting bandwidth' })
+    return
   down_bps = (data2['down'] - data1['down']) * 8 / seconds
   up_bps = (data2['up'] - data1['up']) * 8 / seconds
   if down_bps > entry.config['bandwidth_max_download_mbps'] * 1024 * 1024:

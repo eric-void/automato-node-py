@@ -44,6 +44,7 @@ BATCH_SIZE = 500
 REJECTED_STATUS = [400, 413, 422]
 
 def load(entry):
+  entry.influxdb_destroyed = False
   entry.influxdb_event_buffer = {}
   entry.influxdb_event_buffer_lock = threading.Lock()
   entry.influxdb_run_lock = threading.Lock()
@@ -52,7 +53,8 @@ def load(entry):
   system.on_all_events(lambda _entry, eventname, eventdata, caller, published_message: on_all_events(entry, _entry, eventname, eventdata, caller, published_message))
 
 def on_all_events(installer_entry, entry, eventname, eventdata, caller, published_message):
-  if eventname not in installer_entry.config['ignore_events']:
+  # The handler can't be removed: when the entry is reloaded, the old one must not collect events anymore
+  if not installer_entry.influxdb_destroyed and eventname not in installer_entry.config['ignore_events']:
     with installer_entry.influxdb_event_buffer_lock:
       if entry.id not in installer_entry.influxdb_event_buffer:
         installer_entry.influxdb_event_buffer[entry.id] = {}
@@ -90,6 +92,17 @@ def run(entry):
         _influxdb_write(entry, prefix, queue)
   finally:
     entry.influxdb_run_lock.release()
+
+def destroy(entry):
+  """
+  Writes the last events collected (but not if servers are not responding: the stop of the node must be fast)
+  """
+  entry.influxdb_destroyed = True
+  # A write can be running
+  if entry.influxdb_run_lock.acquire(timeout = 10):
+    entry.influxdb_run_lock.release()
+    if not any(entry.influxdb_failing.values()):
+      run(entry)
 
 def _influxdb_lines(entry, event_buffer):
   """

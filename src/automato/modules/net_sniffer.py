@@ -103,7 +103,7 @@ def init(installer_entry):
       globals()[h + '_init'](installer_entry, installer_entry.net_sniffer_all_handlers[h])
   
   installer_entry.thread_polling = threading.Thread(target = _thread_polling, args = [installer_entry], daemon = True)
-  installer_entry.thread_polling._destroyed = False
+  installer_entry.thread_polling._destroyed = threading.Event()
   installer_entry.thread_polling.start()
 
 def destroy(installer_entry):
@@ -111,7 +111,7 @@ def destroy(installer_entry):
     if (h + '_destroy') in globals():
       globals()[h + '_destroy'](installer_entry, installer_entry.net_sniffer_all_handlers[h])
 
-  installer_entry.thread_polling._destroyed = True
+  installer_entry.thread_polling._destroyed.set()
   installer_entry.thread_polling.join()
 
 def entry_install(installer_entry, entry, conf):
@@ -269,13 +269,18 @@ def ip_address_set(env, mac_address, ip_address):
   return ip_address
 
 def _thread_polling(installer_entry):
-  while not threading.currentThread()._destroyed:
-    status_check(installer_entry)
-    system.sleep(utils.read_duration(installer_entry.config['connection_time']) / 10)
+  destroyed = threading.current_thread()._destroyed
+  while not destroyed.is_set():
+    try:
+      status_check(installer_entry)
+    except Exception:
+      # This thread must never die: without it disconnections are not detected
+      logging.exception("#{id}> error in polling thread".format(id = installer_entry.id))
+    destroyed.wait(utils.read_duration(installer_entry.config['connection_time']) / 10)
 
 def status_check(installer_entry):
   config_connection_time = utils.read_duration(installer_entry.config['connection_time'])
-  for mac_address in installer_entry.net_sniffer_mac_addresses:
+  for mac_address in list(installer_entry.net_sniffer_mac_addresses):
     if installer_entry.net_sniffer_mac_addresses[mac_address]['connected'] and system.time() - installer_entry.net_sniffer_mac_addresses[mac_address]['last_seen'] > config_connection_time:
       entry = system.entry_get(installer_entry.net_sniffer_mac_addresses[mac_address]['entry_id'])
       if entry:
@@ -304,34 +309,51 @@ def iw_init(installer_entry, conf):
 
 def iw_destroy(installer_entry, conf):
   if not system.test_mode and conf['event_monitor']:
-    _iwevent_thread_kill(installer_entry)
-    if installer_entry.thread_iwevent and not installer_entry.thread_iwevent._destroyed:
-      installer_entry.thread_iwevent._destroyed = True
-      installer_entry.thread_iwevent.join()
+    if installer_entry.thread_iwevent and not installer_entry.thread_iwevent._destroyed.is_set():
+      installer_entry.thread_iwevent._destroyed.set()
+      _iwevent_thread_kill(installer_entry)
+      installer_entry.thread_iwevent.join(timeout = 5)
 
 def iw_start(installer_entry, conf):
   if not system.test_mode and conf['event_monitor']:
     installer_entry.thread_iwevent = threading.Thread(target = _iwevent_thread, args = [installer_entry], daemon = True)
-    installer_entry.thread_iwevent._destroyed = False
+    installer_entry.thread_iwevent._destroyed = threading.Event()
     installer_entry.thread_iwevent.start()
+
+# Seconds before restarting an ended "iw event" (doubled at every consecutive failure, max 300)
+IWEVENT_RESTART_DELAY = 5
 
 def _iwevent_thread(installer_entry):
   logging.debug("#{id}> starting iw event polling ...".format(id = installer_entry.id))
-  installer_entry.thread_iwevent_proc = subprocess.Popen(installer_entry.config['iw_event_command'].split(' '), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text = True)
-  
-  #try:
-  while installer_entry.thread_iwevent_proc.poll() is None:
-    _iwevent_process_line(installer_entry, str(installer_entry.thread_iwevent_proc.stdout.readline().strip()))
-  #except KeyboardInterrupt:
-  #  pass
-  #finally:
-  #  if installer_entry.thread_iwevent_proc:
-  #    installer_entry.thread_iwevent_proc.kill()
-  #    installer_entry.thread_iwevent_proc = None
+  destroyed = threading.current_thread()._destroyed
+  delay = IWEVENT_RESTART_DELAY
+  while not destroyed.is_set():
+    started = system.time()
+    proc = None
+    try:
+      # stderr is not read: with a pipe the process would stop when it's full
+      proc = subprocess.Popen(installer_entry.config['iw_event_command'].split(' '), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text = True)
+      installer_entry.thread_iwevent_proc = proc
+      if destroyed.is_set(): # destroy could have been called before the process was started
+        break
+      for line in proc.stdout:
+        _iwevent_process_line(installer_entry, line.strip())
+    except Exception:
+      logging.exception("#{id}> error in iw event monitor".format(id = installer_entry.id))
+    finally:
+      if proc:
+        proc.kill()
+        proc.wait()
+        proc.stdout.close()
+    if not destroyed.is_set():
+      delay = IWEVENT_RESTART_DELAY if system.time() - started > 60 else min(delay * 2, 300)
+      logging.error("#{id}> iw event monitor stopped, restarting it in {delay} seconds ...".format(id = installer_entry.id, delay = delay))
+      destroyed.wait(delay)
 
 def _iwevent_thread_kill(installer_entry):
-  if installer_entry.thread_iwevent_proc:
-    installer_entry.thread_iwevent_proc.kill()
+  proc = installer_entry.thread_iwevent_proc
+  if proc:
+    proc.kill()
     installer_entry.thread_iwevent_proc = None
 
 def _iwevent_process_line(installer_entry, line):

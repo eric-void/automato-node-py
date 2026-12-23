@@ -85,7 +85,6 @@ def run(entry):
         'h_dusk': utils.hour(sun['dusk']),
       })
       
-      entry.exports['ts'] = now
       entry.exports['ts_dawn'] = int(sun['dawn'].timestamp())
       entry.exports['ts_sunrise'] = int(sun['sunrise'].timestamp())
       entry.exports['ts_noon'] = int(sun['noon'].timestamp())
@@ -93,7 +92,6 @@ def run(entry):
       entry.exports['ts_dusk'] = int(sun['dusk'].timestamp())
       entry.exports['tsd'] = utils.read_duration
       
-      entry.exports['h'] = h
       entry.exports['h_dawn'] = utils.hour(sun['dawn'])
       entry.exports['h_sunrise'] = utils.hour(sun['sunrise'])
       entry.exports['h_noon'] = utils.hour(sun['noon'])
@@ -105,5 +103,7 @@ def run(entry):
       entry.sun_updated = now
       logging.debug('#{id}> sun info for today: dawn={dawn}, sunrise={sunrise}, noon={noon}, sunset={sunset}, dusk={dusk}'.format(id = entry.id, dawn=sun['dawn'], sunrise=sun['sunrise'], noon=sun['noon'], sunset=sun['sunset'], dusk=sun['dusk']))
       
+    entry.exports['ts'] = now
+    entry.exports['h'] = h
     entry.exports['is_day'] = h >= entry.exports['h_sunrise'] and h < entry.exports['h_sunset']
     entry.exports['is_night'] = not entry.exports['is_day']

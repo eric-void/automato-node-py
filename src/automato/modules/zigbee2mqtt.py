@@ -73,7 +73,7 @@ def entry_install(installer_entry, entry, conf):
       'status': {
         'topic': 'zigbee2mqtt/' + str(conf["zigbee_id"]),
         'description': _('Data received by zigbee device {caption}'),
-        'notify': _('Data received by zigbee device {caption} is: {{payload}}').format(caption = entry.definition['caption']),
+        'notify': _('Data received by zigbee device {caption} is: {{payload}}').format(caption = entry.caption),
         # Raw device data (telemetry) is frequent: keep it out of "info" notifications (and of notifications history). Set "notify_level" in the entry definition to change it.
         'notify_level': 'debug',
         'events': {

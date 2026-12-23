@@ -197,10 +197,14 @@ def on_entry_event_location(self_entry, entry, eventname, eventdata, caller, pub
     if 'regions' in params and 'presence_home_regions' in self_entry.config:
       if [v for v in params['regions'] if v in self_entry.config['presence_home_regions']]:
         presence_method_detected(self_entry, entry.definition["presence_detect"], 'location_region' + (('/' + params['source']) if 'source' in params else ''), utils.read_duration(self_entry.config["presence_location_session_duration"]))
-    if 'latitude' in params and params['latitude'] > 0 and 'longitude' in params and params['longitude'] > 0 and "presence_home_location" in self_entry.config:
+    if _is_location(params.get('latitude'), params.get('longitude')) and "presence_home_location" in self_entry.config:
       distance = locations_distance((params['latitude'], params['longitude']), (self_entry.config["presence_home_location"]["latitude"], self_entry.config["presence_home_location"]["longitude"]))
       if distance < self_entry.config["presence_home_location"]["radius"] + (params['radius'] if 'radius' in params else 0):
         presence_method_detected(self_entry, entry.definition["presence_detect"], 'location' + (('/' + params['source']) if 'source' in params else ''), utils.read_duration(self_entry.config["presence_location_session_duration"]))
+
+def _is_location(latitude, longitude):
+  # Negative values are valid (south, west). 0, 0 is used by some devices for an unknown location
+  return isinstance(latitude, (int, float)) and isinstance(longitude, (int, float)) and (latitude != 0 or longitude != 0)
 
 def locations_distance(origin, destination):
   """

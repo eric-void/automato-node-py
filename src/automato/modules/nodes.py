@@ -77,6 +77,7 @@ def start(entry):
   }
   #OBSOLETE: if 'seen' not in entry.data:
   entry.data['seen'] = {}
+  entry.data['dead'] = {}
 
   publish_metadata(entry, entry.topic('./metadata'))
 
@@ -88,8 +89,17 @@ def on_metadata(entry, subscribed_message):
   if payload and 'from_node' in payload and payload['from_node'] != system.default_node_name and 'time' in payload and system.time() - payload['time'] < utils.read_duration(entry.config['dead_time']):
     entry.data['seen'][payload['from_node']] = { 'my_time': system.time(), 'his_time': payload['time'] }
     
+    # Alive again
+    dead_nodes = entry.data.setdefault('dead', {})
+    dead_nodes.pop(payload['from_node'], None)
+
     todo = []
     for node in payload['nodes']:
+      # Other nodes can still know a node i consider dead: it must not be loaded again, unless it has been restarted
+      if node in dead_nodes:
+        if payload['nodes'][node]['time'] <= dead_nodes[node]:
+          continue
+        del dead_nodes[node]
       if node not in entry.data['nodes'] or entry.data['nodes'][node]['time'] < payload['nodes'][node]['time']:
         entry.data['nodes'][node] = payload['nodes'][node]
         todo.append(node)
@@ -159,7 +169,8 @@ def run(entry):
         entry.publish('./dead-node', { 'name': node, 'last_seen': entry.data['seen'][node]['his_time'], 'time': t })
         system.entry_unload_node_entries(node)
         del entry.data['seen'][node]
-        del entry.data['nodes'][node]
+        if node in entry.data['nodes']:
+          entry.data.setdefault('dead', {})[node] = entry.data['nodes'].pop(node)['time']
       #entry.data['seen'] = {node:v for node,v in entry.data['seen'].items() if t - entry.data['seen'][node]['his_time'] <= utils.read_duration(entry.config['dead_time'])}
       publish_metadata(entry, entry.topic('./metadata'))
         

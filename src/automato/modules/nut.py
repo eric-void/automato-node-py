@@ -160,6 +160,7 @@ def load(entry):
       if 'events_debug' not in entry.definition['publish'][k]:
         definition['publish'][k]['events_debug'] = template['events_debug']
   
+  entry.nut_template = template
   entry.nut_vars = nut_GetUPSVars(entry, entry.definition["config"])
   entry.nut_vars_last_full = 0
   if entry.nut_vars:
@@ -174,16 +175,23 @@ def load(entry):
 def run(entry):
   publish_all = system.time() - entry.nut_vars_last_full > utils.read_duration(entry.config['nut_full_vars_interval'])
   
-  if entry.nut_vars:
-    nut_vars = nut_GetUPSVars(entry)
-    if nut_vars:
-      entry.publish('./var/time', system.time())
-      for k in nut_vars:
-        if publish_all or k not in entry.nut_vars or nut_vars[k] != entry.nut_vars[k]:
-          entry.publish('./var/' + k.replace('.', '_'), nut_vars[k])
-          entry.nut_vars[k] = nut_vars[k]
-      if publish_all:
-        entry.nut_vars_last_full = system.time()
+  # The server could be unreachable during load: every run tries again
+  nut_vars = nut_GetUPSVars(entry)
+  if nut_vars:
+    if entry.nut_vars is None:
+      entry.nut_vars = {}
+    entry.publish('./var/time', system.time())
+    for k in nut_vars:
+      if publish_all or k not in entry.nut_vars or nut_vars[k] != entry.nut_vars[k]:
+        topic = './var/' + k.replace('.', '_')
+        if entry.topic(topic) in entry.definition['publish']:
+          entry.publish(topic, nut_vars[k])
+        else:
+          # Variable not known during load, so it has no definition
+          entry.publish(topic, nut_vars[k], qos = entry.nut_template['qos'], retain = entry.nut_template['retain'])
+        entry.nut_vars[k] = nut_vars[k]
+    if publish_all:
+      entry.nut_vars_last_full = system.time()
 
 def on_refresh(entry, subscribed_message):
   run(entry)

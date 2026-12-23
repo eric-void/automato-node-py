@@ -167,6 +167,15 @@ class WeatherModuleTest(NodeTestCase):
     self.assertEqual(len(self.forecasts()), 2)
     self.assertEqual(self.forecasts()[1]['payload'], published[0]['payload'])
 
+  def test_apikey_is_not_logged(self):
+    from unittest import mock
+    config = { 'provider': 'meteoblue', 'latitude': 1, 'longitude': 2, 'apikey': 'SECRET/1' }
+    error = weather_forecast.requests.ConnectionError('Max retries exceeded with url: /x?apikey=SECRET%2F1&a=SECRET/1')
+    with mock.patch.object(weather_forecast.requests, 'get', side_effect = error), mock.patch.object(weather_forecast.logging, 'error') as log:
+      self.assertIsNone(weather_forecast.fetch(config, 0))
+    self.assertIn('Max retries', log.call_args.args[0])
+    self.assertNotIn('SECRET', log.call_args.args[0])
+
   def test_failed_request_publishes_nothing(self):
     with mock.patch.object(weather_forecast.requests, 'get', return_value = FakeResponse({ 'error': True, 'error_message': 'Invalid API key' }, 403)):
       weather_forecast.publish(self.entry('weather_mb'), './forecast', None)

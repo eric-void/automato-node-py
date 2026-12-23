@@ -113,6 +113,7 @@ def test_init():
       { "module": "health" },
       { "module": "telegram", "config": {
         "token": TOKEN,
+        "allowed_chats": [ CHAT_ID ],
         "api_base_url": "http://127.0.0.1:" + str(fake.port) + "/bot",
         "threshold_level": "info",
         "threshold_max": 3,

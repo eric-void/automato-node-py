@@ -201,7 +201,7 @@ def entry_install(installer_entry, entry, conf):
         'false': { 'caption': 'OFFLINE' },
       },
     },
-    'notify_level': 'debug', 'notify': _("Shelly device '{caption}' is: {_[payload|caption]}"),
+    'notify_level': 'debug', 'notify': _("Shelly device '{caption}' is: {_[payload!caption]}"),
     'events': {
       'connected': 'js:({value: payload == "true"})',
     }
@@ -281,7 +281,7 @@ def entry_install_gen2(installer_entry, entry, conf, device_type, device_conf):
         'false': { 'caption': 'OFFLINE' },
       },
     },
-    'notify_level': 'debug', 'notify': _("Shelly device '{caption}' is: {_[payload|caption]}"),
+    'notify_level': 'debug', 'notify': _("Shelly device '{caption}' is: {_[payload!caption]}"),
     'events': {
       'connected': 'js:({value: payload == "true"})',
     }

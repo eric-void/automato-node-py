@@ -9,17 +9,23 @@ Telegram bot, using python-telegram-bot v22 (asyncio).
 
 The library runs in its own asyncio event loop, in a dedicated thread (the node is not asyncio based):
 - telegram commands handlers run the (sync) code of this module in a worker thread (asyncio.to_thread)
-- every message is sent with _send(), that schedules bot.send_message in the telegram loop and waits for the result,
-  so it can be called by any thread except the telegram loop one (as bot.send_message in v13)
+- every message is sent with _send(), that only adds it to a queue: it never waits, so it can be called by any thread (usually it's the mqtt one,
+  that must not be blocked). The sender thread sends the messages in order, and if telegram servers can't be reached it tries again until they are sent
+
+Commands are accepted only by the chats (or users) listed in "allowed_chats": everyone can write to a bot, and commands can publish every topic on the broker.
+The others receive the id to add to the configuration.
 
 @see https://docs.python-telegram-bot.org/en/stable/telegram.ext.application.html (manual start/stop, without run_polling)
 """
 
 import asyncio
+import collections
+import datetime
 import logging
 import json
 import re
 import threading
+import concurrent.futures
 from logging.handlers import TimedRotatingFileHandler
 
 import telegram
@@ -38,6 +44,7 @@ definition = {
     "notifications_client_id": "telegram",
     "token": "",
     "connect": True,
+    "allowed_chats": [], # Ids of the chats, or of the users, that can send commands to the bot. With an empty list no command is accepted (notifications are sent anyway)
     "exclude_topic_prefixes_in_quick_commands": "home/", # regexp part, example: "home/|net/"
     "quick_commands": True,
     "quick_commands_regexp": "^(?:home/)?(?:get-)?(.*?)(?:/get)?$",
@@ -49,7 +56,8 @@ definition = {
     "icons": { "debug": "\u26aa", "info": "\U0001f535", "warn": "\U0001f7e0", "error": "\U0001f534", "critical": "\U0001f6a8" }, # Icon at the beginning of notifications, by level. Use {} to disable
     "ip_level": "warn", # Notifications of this level (or higher) contain the ip address of the device, if known. Use "" to disable
     "reduce_http_log": True, # Hide INFO logs of httpx/httpcore (a line for each request to telegram servers)
-    "send_timeout": 30, # Max seconds to wait for a message to be sent
+    "send_timeout": 30, # Max seconds to wait for a message to be sent, before trying again
+    "send_queue_max": 500, # Max number of messages waiting to be sent (when telegram servers can't be reached). Older ones are lost
     "api_base_url": "", # Bot API server (default: "https://api.telegram.org/bot"; used by tests)
   },
   'run_interval': 600,
@@ -70,6 +78,10 @@ def init(entry):
       logging.getLogger('httpx').setLevel(logging.WARNING)
       logging.getLogger('httpcore').setLevel(logging.WARNING)
       
+    if not _allowed_chats(entry):
+      logging.warning("{id}> no allowed_chats in configuration: commands sent to the bot will be refused".format(id = entry.id))
+    entry.telegram_refused_chats = set()
+
     # threshold_config
     entry.threshold_level = notifications_levels[entry.config["threshold_level"]] if entry.config["threshold_level"] in notifications_levels else -1
     entry.threshold_max = entry.config["threshold_max"]
@@ -96,7 +108,9 @@ def init(entry):
     entry.application.add_error_handler(_sync_error_handler(entry))
 
     entry.telegram_ready = False
+    entry.telegram_failed = False
     entry.telegram_stopping = False
+    _sender_init(entry)
     entry.telegram_loop = asyncio.new_event_loop()
     entry.telegram_thread = threading.Thread(target = _telegram_loop_thread, args = [entry], name = 'telegram', daemon = True)
     entry.telegram_thread.start()
@@ -119,6 +133,7 @@ async def _telegram_start(entry):
       break
     except telegram.error.InvalidToken:
       logging.error("{id}> telegram token rejected, bot not started".format(id = entry.id))
+      entry.telegram_failed = True
       return
     except Exception as e:
       logging.warning("{id}> failed connecting to telegram ({e}), will retry in {delay} seconds ...".format(id = entry.id, e = e, delay = delay))
@@ -132,6 +147,7 @@ async def _telegram_start(entry):
     await entry.application.updater.start_polling(bootstrap_retries = -1)
   except Exception:
     logging.exception("{id}> error starting telegram bot".format(id = entry.id))
+    entry.telegram_failed = True
     return
   entry.telegram_ready = True
   logging.debug("{id}> telegram bot @{username} started".format(id = entry.id, username = entry.application.bot.username))
@@ -146,12 +162,32 @@ async def _telegram_stop(entry):
 
 def _sync_handler(entry, handler):
   """
-  Returns an async callback for telegram handlers, that executes handler(entry, update, context) in a worker thread
-  (where it can use _send)
+  Returns an async callback for telegram handlers, that executes handler(entry, update, context) in a worker thread, if the sender is authorized
   """
   async def callback(update, context):
-    await asyncio.to_thread(handler, entry, update, context)
+    if (update.message or update.edited_message) and _check_authorization(entry, update): # Channel posts have no message
+      await asyncio.to_thread(handler, entry, update, context)
   return callback
+
+def _allowed_chats(entry):
+  allowed = entry.config['allowed_chats']
+  return set(str(v) for v in (allowed if isinstance(allowed, (list, tuple)) else [ allowed ]) if v)
+
+def _check_authorization(entry, update):
+  """
+  @return True if the chat, or the user, is in "allowed_chats"
+  """
+  chat_id = str(update.effective_chat.id) if update.effective_chat else ''
+  user_id = str(update.effective_user.id) if update.effective_user else ''
+  allowed = _allowed_chats(entry)
+  if (chat_id and chat_id in allowed) or (user_id and user_id in allowed):
+    return True
+  # Logged and answered only once for each chat: a stranger must not be able to flood logs and queue
+  if chat_id and chat_id not in entry.telegram_refused_chats and len(entry.telegram_refused_chats) < 100:
+    entry.telegram_refused_chats.add(chat_id)
+    logging.warning("{id}> telegram command refused, chat {chat_id} (user {user_id}) is not in allowed_chats".format(id = entry.id, chat_id = chat_id, user_id = user_id))
+    _send(entry, chat_id, _("This chat is not authorized. To authorize it, add its id to \"allowed_chats\" in the configuration of the telegram module: {id}").format(id = chat_id))
+  return False
 
 def _sync_error_handler(entry):
   async def callback(update, context):
@@ -160,21 +196,88 @@ def _sync_error_handler(entry):
 
 def _send(entry, chat_id, text, reply_to_message_id = None):
   """
-  Send a message, waiting for the result (the sent telegram.Message, or None if not sent)
-  Don't call it from the telegram loop thread (it would wait forever)
+  Adds a message to the queue of the messages to send. It never waits, and can be called by any thread
   """
-  if not entry.telegram_ready:
-    logging.warning("{id}> telegram bot not connected, message to {chat_id} not sent: {text}".format(id = entry.id, chat_id = chat_id, text = text))
-    return None
-  if threading.current_thread() is entry.telegram_thread:
-    raise RuntimeError('_send called by the telegram loop thread')
+  lost = None
+  with entry.telegram_queue_cond:
+    if len(entry.telegram_queue) >= entry.config['send_queue_max']:
+      lost = entry.telegram_queue.popleft()
+    entry.telegram_queue.append({ 'chat_id': chat_id, 'text': text, 'reply_to_message_id': reply_to_message_id, 'time': system.time() })
+    entry.telegram_queue_cond.notify_all()
+  if lost:
+    logging.error("{id}> too many telegram messages waiting to be sent, message to {chat_id} lost: {text}".format(id = entry.id, chat_id = lost['chat_id'], text = lost['text']))
+
+# Seconds to wait before trying again to send a message (doubled at every failure)
+SEND_RETRY_DELAY = 5
+SEND_RETRY_DELAY_MAX = 300
+# A message sent later than this (seconds) contains its original time
+SEND_LATE_TIME = 60
+# Max seconds to wait, when the module is stopped, for the messages still in queue
+SEND_STOP_TIMEOUT = 10
+
+def _sender_init(entry):
+  entry.telegram_queue = collections.deque()
+  entry.telegram_queue_cond = threading.Condition()
+  entry.telegram_sender_stop = threading.Event()
+  entry.telegram_sender = threading.Thread(target = _sender_thread, args = [entry], name = 'telegram_sender', daemon = True)
+  entry.telegram_sender.start()
+
+def _sender_thread(entry):
+  while True:
+    with entry.telegram_queue_cond:
+      while not entry.telegram_queue and not entry.telegram_sender_stop.is_set():
+        entry.telegram_queue_cond.wait()
+      if not entry.telegram_queue:
+        return
+      message = entry.telegram_queue.popleft()
+    try:
+      _sender_deliver(entry, message)
+    except Exception:
+      # This thread must never die: without it no message is sent
+      logging.exception("{id}> error sending telegram message".format(id = entry.id))
+
+def _sender_deliver(entry, message):
+  """
+  Sends a message, trying again if the failure is temporary. When the module is stopping there is only one try
+  @return True if sent
+  """
+  delay = SEND_RETRY_DELAY
+  while True:
+    error = 'bot not connected'
+    wait = 1
+    if entry.telegram_ready:
+      late = system.time() - message['time'] > SEND_LATE_TIME
+      text = (utils.strftime(message['time']) + '> ' if late else '') + message['text']
+      try:
+        _send_message(entry, message['chat_id'], text, message['reply_to_message_id'])
+        return True
+      except telegram.error.RetryAfter as e:
+        error = repr(e)
+        wait = e.retry_after.total_seconds() if isinstance(e.retry_after, datetime.timedelta) else e.retry_after
+      except Exception as e:
+        error = repr(e)
+        # BadRequest (wrong chat, wrong text ...) is a NetworkError for the library, but trying again is useless
+        if isinstance(e, telegram.error.BadRequest) or not isinstance(e, (telegram.error.NetworkError, TimeoutError, concurrent.futures.TimeoutError)):
+          break
+        wait = delay
+        delay = min(delay * 2, SEND_RETRY_DELAY_MAX)
+      if not entry.telegram_sender_stop.is_set():
+        logging.warning("{id}> failed sending telegram message to {chat_id} ({e}), will retry in {delay} seconds ...".format(id = entry.id, chat_id = message['chat_id'], e = error, delay = wait))
+    if entry.telegram_failed or entry.telegram_sender_stop.wait(wait):
+      break
+  logging.error("{id}> telegram message to {chat_id} not sent ({e}): {text}".format(id = entry.id, chat_id = message['chat_id'], e = error, text = message['text']))
+  return False
+
+def _send_message(entry, chat_id, text, reply_to_message_id = None):
+  """
+  Sends a message, waiting for the result. Called only by the sender thread
+  """
   future = asyncio.run_coroutine_threadsafe(entry.application.bot.send_message(chat_id = chat_id, text = text, reply_parameters = ReplyParameters(message_id = reply_to_message_id) if reply_to_message_id else None), entry.telegram_loop)
   try:
     return future.result(timeout = entry.config['send_timeout'])
-  except Exception as e:
+  except BaseException:
     future.cancel()
-    logging.error("{id}> error sending telegram message to {chat_id} ({e}): {text}".format(id = entry.id, chat_id = chat_id, e = repr(e), text = text))
-    return None
+    raise
 
 def system_entries_change(entry, entry_ids_loaded, entry_ids_unloaded):
   global commands, topics_help
@@ -199,6 +302,10 @@ def system_entries_change(entry, entry_ids_loaded, entry_ids_unloaded):
 def destroy(entry):
   if entry.config["connect"] and not entry.telegram_stopping:
     entry.telegram_stopping = True
+    entry.telegram_sender_stop.set()
+    with entry.telegram_queue_cond:
+      entry.telegram_queue_cond.notify_all()
+    entry.telegram_sender.join(timeout = SEND_STOP_TIMEOUT)
     entry.telegram_ready = False
     entry.telegram_start_future.cancel()
     try:
@@ -211,7 +318,7 @@ def destroy(entry):
 def run(entry):
   if not entry.config["connect"]:
     return
-  for chat_id in entry.threshold_lock:
+  for chat_id in list(entry.threshold_lock):
     with entry.threshold_lock[chat_id]:
       if len(entry.threshold_queue_collapsed[chat_id]) > 0 and system.time() - entry.threshold_queue_collapsed[chat_id][0][0] >= entry.threshold_duration_max:
         threshold_queue_collapsed_send(entry, chat_id)
@@ -328,7 +435,7 @@ def threshold_queue_collapsed_send(entry, chat_id, summary = True, messages = Tr
 def telegram_help_handler(entry, update, context):
   # https://core.telegram.org/bots/api#sendmessage
   _b = telegram_buffsend(init_entry = entry, init_chat_id = update.effective_chat.id)
-  telegram_buffsend(_b, "/notify_sub <LEVEL:(debug|info|warn|error|critical)[_]|_>/<TYPE|_>/<TOPIC|_>: " + _("subscribe to notifications described by pattern"))
+  telegram_buffsend(_b, "/notify_sub <LEVEL:(debug|info|warn|error|critical)[_]|_>/<TOPIC|_>: " + _("subscribe to notifications described by pattern"))
   telegram_buffsend(_b, "/show_setcommands - " + _("Show commands description, use this for botfather's /setcommands"))
   telegram_buffsend(_b, "/collapsed - " + _("Show collapsed messages, if present, and clear collapsed messages queue"))
   for t in topics_help:
@@ -338,7 +445,7 @@ def telegram_help_handler(entry, update, context):
 
 def telegram_show_setcommands_handler(entry, update, context):
   _b = telegram_buffsend(init_entry = entry, init_chat_id = update.effective_chat.id)
-  telegram_buffsend(_b, "notify_sub - " + _("subscribe to notifications described by pattern") + " - " + _("Syntax") + ": <LEVEL:(debug|info|warn|error|critical)[_]|_>/<TYPE|_>/<TOPIC|_>")
+  telegram_buffsend(_b, "notify_sub - " + _("subscribe to notifications described by pattern") + " - " + _("Syntax") + ": <LEVEL:(debug|info|warn|error|critical)[_]|_>/<TOPIC|_>")
   telegram_buffsend(_b, "show_setcommands - " + _("Show commands description, use this for botfather's /setcommands"))
   telegram_buffsend(_b, "collapsed - " + _("Show collapsed messages, if present, and clear collapsed messages queue"))
   for t in commands:
@@ -358,7 +465,8 @@ def telegram_notify_sub_handler(entry, update, context):
 def telegram_generic_message_handler(entry, update, context):
   message = update.message or update.edited_message
   if message.text and message.text.startswith('/') and len(message.text) > 1:
-    parts = message.text_html.split(None, 1)
+    # The plain text (text_html is escaped: json payloads would be broken)
+    parts = message.text.split(None, 1)
     if len(parts[0]) > 1 and parts[0].startswith('/'):
       command = parts[0][1:].split('@')
       command.append(context.bot.username) # in case the command was sent without a username

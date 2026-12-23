@@ -18,8 +18,16 @@ from automato.core import utils
 
 from automato.node import storage
 
+# Set by request_stop(): run() ends even if the KeyboardInterrupt is lost (swallowed by some "except:" of the code running when the signal arrives)
+stop_requested = False
+
+def request_stop():
+  global stop_requested
+  stop_requested = True
+
 def boot(config):
-  global node_name, node_config
+  global node_name, node_config, stop_requested
+  stop_requested = False
   
   node_name = config['name']
   node_config = config
@@ -234,6 +242,9 @@ def _on_system_entry_init_batch(entries):
 
 def _on_system_entry_unload(entry):
   if entry.is_local:
+    # Modules store what they need to start them again (see toggle)
+    for timer_key in list(getattr(entry, 'timers', {})):
+      cancel_entry_invoke_delayed(entry, timer_key)
     entry.store_data()
     storage.entry_uninstall(storage, entry)
     entries_invoke('entry_unload', entry);
@@ -311,7 +322,11 @@ def _on_system_message(message):
           #record[1].request.current_action = 'subscribe'
           #record[1].request.current_message = message
           _s = system._stats_start()
-          record[0](record[1], sm.copy())
+          try:
+            record[0](record[1], sm.copy())
+          except Exception:
+            # An error in a handler must not stop the others
+            logging.exception("#{id}> exception in handler of subscribed topic {topic}".format(id = record[1].id, topic = message.topic))
           #20201012 Disabled, too time consuming (and no store_data() is present for a lot of other conditions like event listeners and so on). store_data is done every seconds by run()>run_step()
           #record[1].store_data()
           system._stats_end('subscribe_handler(' + sm.topic_rule + '@' + sm.entry.id + ')', _s)
@@ -320,14 +335,16 @@ def run():
   entries_invoke_threaded('start')
   
   try:
-    while True:
-      run_step()
+    while not stop_requested:
+      try:
+        run_step()
+      except Exception:
+        # The node must keep working
+        logging.exception('system failure on run')
       system.sleep(1)
       
   except KeyboardInterrupt:
     logging.info('keyboard interruption detected')
-  except:
-    logging.exception('system failure on run')
 
 
 def load_level():
@@ -349,6 +366,11 @@ def _run_step_throttle_policy(entry, definition, topic_rule = None):
   if level >= 3:
     throttle_policy = 'skip' if throttle_policy != 'force' else 'wait'
   return throttle_policy
+
+def _run_plan_check_interval(entry, definition, suffix, now):
+  # next_run is stored: if the interval has been shortened in the configuration, the old (further) time must not be used
+  if 'run_interval' in definition:
+    entry.data['next_run' + suffix] = min(entry.data['next_run' + suffix], now + utils.read_duration(definition['run_interval']))
 
 def _entry_run_plan(entry, now):
   """
@@ -379,6 +401,7 @@ def _entry_run_plan(entry, now):
   if 'next_run' not in entry.data:
     entry.data['next_run'] = now
   if implements_run and ('run_interval' in entry.definition or 'run_cron' in entry.definition):
+    _run_plan_check_interval(entry, entry.definition, '', now)
     plan.append({ 'topic_rule': None, 'definition': entry.definition, 'suffix': '', 'interval': utils.read_duration(entry.definition['run_interval']) if 'run_interval' in entry.definition else None })
 
   # Publish topic rules
@@ -404,48 +427,60 @@ def _entry_run_plan(entry, now):
       if 'next_run_' + topic_rule not in entry.data:
         entry.data['next_run_' + topic_rule] = now
       if 'run_interval' in tdef or 'run_cron' in tdef:
+        _run_plan_check_interval(entry, tdef, '_' + topic_rule, now)
         plan.append({ 'topic_rule': topic_rule, 'definition': tdef, 'suffix': '_' + topic_rule, 'interval': utils.read_duration(tdef['run_interval']) if 'run_interval' in tdef else None })
 
   return plan
+
+RUN_STEP_ERROR_LOG_INTERVAL = 60
 
 def run_step():
   _s = system._stats_start()
   now = system.time()
   entries = list(system.entries().values()) # I make a copy, because some handler could change "entries"
   for entry in entries:
-    if entry.is_local and hasattr(entry, 'data'):
-      plan = getattr(entry, '_run_plan', None)
-      if plan is None:
-        plan = entry._run_plan = _entry_run_plan(entry, now)
-
-      for item in plan:
-        next_key = 'next_run' + item['suffix']
-        if now >= entry.data[next_key]:
-          last_key = 'last_run' + item['suffix']
-          topic_rule = item['topic_rule']
-          throttle_policy = _run_step_throttle_policy(entry, item['definition'], topic_rule)
-          if throttle_policy == 'force' or throttle_policy == 'skip' or (isinstance(throttle_policy, int) and now - entry.data[last_key] > throttle_policy):
-            entry.data[last_key] = now
-            if item['interval'] is not None:
-              entry.data[next_key] = now + item['interval']
-            else:
-              itr = croniter(entry.data['cron' + item['suffix']], datetime.datetime.fromtimestamp(now).astimezone())
-              entry.data[next_key] = itr.get_next()
-
-            if throttle_policy != 'skip':
-              if topic_rule is None:
-                entry_invoke_threaded(entry.id, 'run')
-              else:
-                entry_invoke_publish(entry, topic_rule, item['definition'])
-            else:
-              logging.debug("#{entry}> system overload ({load}), skipped invokation of {method}.".format(entry = entry.id, load = load_level(), method = 'run' if topic_rule is None else 'publish ' + topic_rule))
-          else:
-            logging.debug("#{entry}> system overload ({load}), postponed invokation of {method}.".format(entry = entry.id, load = load_level(), method = 'run' if topic_rule is None else 'publish ' + topic_rule))
-
-      _s1 = system._stats_start()
-      storage.storeDataIfDue(entry, now, storage_interval)
-      system._stats_end('node.run.store_data', _s1)
+    try:
+      _run_step_entry(entry, now)
+    except Exception:
+      # An error in an entry must not stop the others (it's repeated every second: it's logged once in a while)
+      if now - getattr(entry, '_run_step_error_time', 0) >= RUN_STEP_ERROR_LOG_INTERVAL:
+        entry._run_step_error_time = now
+        logging.exception("#{id}> exception in run step".format(id = entry.id))
   system._stats_end('node.run', _s)
+
+def _run_step_entry(entry, now):
+  if entry.is_local and hasattr(entry, 'data'):
+    plan = getattr(entry, '_run_plan', None)
+    if plan is None:
+      plan = entry._run_plan = _entry_run_plan(entry, now)
+
+    for item in plan:
+      next_key = 'next_run' + item['suffix']
+      if now >= entry.data[next_key]:
+        last_key = 'last_run' + item['suffix']
+        topic_rule = item['topic_rule']
+        throttle_policy = _run_step_throttle_policy(entry, item['definition'], topic_rule)
+        if throttle_policy == 'force' or throttle_policy == 'skip' or (isinstance(throttle_policy, int) and now - entry.data[last_key] > throttle_policy):
+          entry.data[last_key] = now
+          if item['interval'] is not None:
+            entry.data[next_key] = now + item['interval']
+          else:
+            itr = croniter(entry.data['cron' + item['suffix']], datetime.datetime.fromtimestamp(now).astimezone())
+            entry.data[next_key] = itr.get_next()
+
+          if throttle_policy != 'skip':
+            if topic_rule is None:
+              entry_invoke_threaded(entry.id, 'run')
+            else:
+              entry_invoke_publish(entry, topic_rule, item['definition'])
+          else:
+            logging.debug("#{entry}> system overload ({load}), skipped invokation of {method}.".format(entry = entry.id, load = load_level(), method = 'run' if topic_rule is None else 'publish ' + topic_rule))
+        else:
+          logging.debug("#{entry}> system overload ({load}), postponed invokation of {method}.".format(entry = entry.id, load = load_level(), method = 'run' if topic_rule is None else 'publish ' + topic_rule))
+
+    _s1 = system._stats_start()
+    storage.storeDataIfDue(entry, now, storage_interval)
+    system._stats_end('node.run.store_data', _s1)
 
 def _on_mqtt_subscribed_message_publish_lambda(_entry, _topic):
   return lambda entry, subscribed_message: _entry.run_publish(_topic)
@@ -508,7 +543,7 @@ def call_handlers(handlers, entry, *args, **kwargs):
   for h in handlers:
     try:
       ret = h(entry, *args, **kwargs)
-    except:
+    except Exception:
       logging.exception("#{id}> exception in calling handler {h}".format(id = entry.id, h = h))
   return ret
 
@@ -534,7 +569,7 @@ def entry_invoke(entry, method, *args, **kwargs):
     ret = None
     try:
       ret = func(entry, *args, **kwargs)
-    except:
+    except Exception:
       logging.exception("#{id}> exception in entry_invoke of method {method}".format(id = entry.id, method = method))
     return ret
 
@@ -556,6 +591,8 @@ def entry_invoke_delayed(entry, timer_key, delay, method, *args, _pass_entry = T
     #entry.timers[timer_key].start()
     args = [func, method, entry.id] + list(args);
     entry.timers[timer_key] = threading.Timer(delay, entry_invoke_delayed_wrapper, args = args, kwargs = kwargs)
+    # A timer running must not keep alive the process of a stopped node
+    entry.timers[timer_key].daemon = True
     entry.timers[timer_key].start()
     
 # wrapper for threads invokation, used to catch and log exception
@@ -581,7 +618,7 @@ def entries_invoke(method, *args, _skip_entry_id = False, **kwargs):
         logging.debug("#%s> invoking %s ...", entry_id, method)
         try:
           ret = func(entry, *args, **kwargs)
-        except:
+        except Exception:
           logging.exception("#{id}> exception in entries_invoke of method {method}".format(id = entry.id, method = method))
   return ret
 

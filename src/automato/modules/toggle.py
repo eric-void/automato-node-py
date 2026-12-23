@@ -145,7 +145,7 @@ def entry_install(self_entry, entry, conf):
     },
     'publish': {
       '@': {
-        'description': _('Show current extended toggle status of {caption} entry').format(caption = entry.definition['caption']),
+        'description': _('Show current extended toggle status of {caption} entry').format(caption = entry.caption),
         'type': 'object',
         'payload': {
           'state': {
@@ -153,11 +153,11 @@ def entry_install(self_entry, entry, conf):
             '1': { 'caption': 'ON' },
           }
         },
-        'notify': _('Current status of {caption} is: {{payload[state!caption]}}').format(caption = entry.definition['caption']),
+        'notify': _('Current status of {caption} is: {{payload[state!caption]}}').format(caption = entry.caption),
         'notify_level': 'debug',
         'notify_if': {
           "js:payload['timer-to'] > 0": {
-            'notify': _('Current status of {caption} is: {{payload[state!caption]}}, timer: {{payload[timer-to!strftime]}}').format(caption = entry.definition['caption']),
+            'notify': _('Current status of {caption} is: {{payload[state!caption]}}, timer: {{payload[timer-to!strftime]}}').format(caption = entry.caption),
           }
         },
         'run_interval': self_entry.config['publish-interval'] if 'publish-interval' in self_entry.config else 30,
@@ -169,7 +169,7 @@ def entry_install(self_entry, entry, conf):
     },
     'subscribe': {
       '@/set' : {
-        'description': _('Set toggle status of {caption} entry').format(caption = entry.definition['caption']),
+        'description': _('Set toggle status of {caption} entry').format(caption = entry.caption),
         'type': 'object',
         'response': [ '@' ],
         'handler': on_set,
@@ -178,7 +178,7 @@ def entry_install(self_entry, entry, conf):
         }
       },
       '@/get' : {
-        'description': _('Get current toggle status of {caption} entry').format(caption = entry.definition['caption']),
+        'description': _('Get current toggle status of {caption} entry').format(caption = entry.caption),
         'type': 'none',
         'response': [ '@' ],
         'handler': on_get,
@@ -187,7 +187,7 @@ def entry_install(self_entry, entry, conf):
         }
       },
       '@/toggle' : {
-        'description': _('Invert toggle status of {caption} entry').format(caption = entry.definition['caption']),
+        'description': _('Invert toggle status of {caption} entry').format(caption = entry.caption),
         'type': 'none',
         'response': [ '@' ],
         'handler': on_toggle,
@@ -196,7 +196,7 @@ def entry_install(self_entry, entry, conf):
         }
       },
       '@/set-defaults' : {
-        'description': _('Set default values for {caption} entry').format(caption = entry.definition['caption']),
+        'description': _('Set default values for {caption} entry').format(caption = entry.caption),
         'type': 'object',
         'response': [ '@' ],
         'handler': on_set_defaults,
@@ -237,7 +237,9 @@ def event_listener(entry, source_entry, eventname, eventdata, caller, published_
   value = 1 if eventdata['params']['value'] > 0 else 0
 
   # If i've not received events from this entry before, or long time ago, i consider this as an initialization, so i don't call on_set (no output change, no timers... i don't consider this as a button press)
-  if source_entry.id not in entry.data['toggle_input_values'] or system.time() - entry.data['toggle_input_values'][source_entry.id][1] > 3600:
+  # "Long time ago" is not enough if the value is changed: a device can be silent for hours, and then someone presses its button. It's an initialization only if the change could have happened when i was not listening (before the start of the node, or if the message is a retained one)
+  last = entry.data['toggle_input_values'][source_entry.id] if source_entry.id in entry.data['toggle_input_values'] else None
+  if last is None or (system.time() - last[1] > 3600 and (value == last[0] or last[1] < entry.data['toggle_boot_time'] or eventdata['time'] <= 0)):
     entry.data['toggle_input_values'][source_entry.id] = [value, system.time()]
     entry.data['toggle_output_value'] = value
     entry.data['toggle_output_value_time'] = system.time()

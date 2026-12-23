@@ -31,6 +31,7 @@ import logging
 import threading
 
 import requests
+import urllib.parse
 
 from automato.core import system
 from automato.core import utils
@@ -147,6 +148,13 @@ def fetch(config, now):
       logging.error('weather_forecast> {provider} request failed: HTTP {status} {error}'.format(provider = provider, status = response.status_code, error = data.get('error_message', '') if isinstance(data, dict) else ''))
       return None
     result = parse_meteoam(data, now, config.get('hourly_hours', 72)) if provider == 'meteoam' else parse_meteoblue(data, now, config.get('hourly_hours', 72))
+  except requests.RequestException as e:
+    # The error contains the url of the request, with the apikey: it must not be logged
+    error = str(e)
+    for key in [str(config.get('apikey') or ''), urllib.parse.quote_plus(str(config.get('apikey') or ''))]:
+      error = error.replace(key, '***') if key else error
+    logging.error('weather_forecast> failed fetching the forecast from {provider}: {type} {error}'.format(provider = provider, type = type(e).__name__, error = error))
+    return None
   except Exception:
     logging.exception('weather_forecast> failed fetching the forecast from {provider}'.format(provider = provider))
     return None

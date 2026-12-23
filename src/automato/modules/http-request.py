@@ -5,6 +5,7 @@ import logging
 import requests
 import re
 
+from automato.core import scripting_js
 from automato.core import utils
 
 definition = {
@@ -62,12 +63,12 @@ def publish(entry, topic, definition):
       logging.warning('HTTP fetch expression return empty value')
 
 def decode_http_fetch_expression(entry, content, expression):
-  if isinstance(expression, list) and expression[0] == ">":
+  if isinstance(expression, list) and len(expression) > 1 and expression[0] == ">":
     return decode_http_fetch_expression_script(entry, content, expression[1])
   elif isinstance(expression, list):
     ret = []
     for idx in expression:
-      ret.append(decode_http_fetch_expression(entry, content, expression[idx]))
+      ret.append(decode_http_fetch_expression(entry, content, idx))
     return ret
   elif isinstance(expression, dict):
     ret = {}
@@ -82,8 +83,8 @@ def decode_http_fetch_expression_script(entry, content, script):
     m = re.search(script["regexp"], content)
     if m:
       v = m[1]
-  if "expr" in script and hasattr(entry, "script_eval"):
-    v = entry.script_eval(script["expr"], v =  v, content = content)
+  if "expr" in script:
+    v = scripting_js.script_eval(script["expr"], {"v": v, "content": content}, cache = True)
   return v
 
 #if __name__ == '__main__':

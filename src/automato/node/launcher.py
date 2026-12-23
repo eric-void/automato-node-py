@@ -75,28 +75,30 @@ def init_config():
   
   while len(todo):
     f = todo.pop(0)
-    if f and f not in done:
-      done.append(f)
-      try:
-        boot_logger.info("Loaded config from file {file}". format(file = f))
-        fconfig = jstyleson.load(open(f))
-      except FileNotFoundError:
-        boot_logger.error("File not found: %s" % (f))
-        return False
-      except json.decoder.JSONDecodeError as e:
-        boot_logger.error("Error reading configuration file \"" + str(f) + "\": " + str(e))
-        if hasattr(e, "lineno") and hasattr(e, "colno"):
-          lineno = 0
-          for line in e.doc.split("\n"):
-            lineno += 1
-            if lineno >= e.lineno - 3 and lineno <= e.lineno + 3:
-              boot_logger.error(str(lineno).rjust(5, " ") + ": " + line.rstrip())
-              if lineno == e.lineno:
-                boot_logger.error("".rjust(len(str(lineno)), "!").rjust(5, " ") + ":" + "^".rjust(e.colno, " "))
-        return False
-      except:
-        boot_logger.exception("Error reading configuration file")
-        return False
+    f = os.path.realpath(f)
+    if f in done: # A file can be matched by more than one include
+      continue
+    done.append(f)
+    try:
+      boot_logger.info("Loaded config from file {file}". format(file = f))
+      fconfig = jstyleson.load(open(f))
+    except FileNotFoundError:
+      boot_logger.error("File not found: %s" % (f))
+      return False
+    except json.decoder.JSONDecodeError as e:
+      boot_logger.error("Error reading configuration file \"" + str(f) + "\": " + str(e))
+      if hasattr(e, "lineno") and hasattr(e, "colno"):
+        lineno = 0
+        for line in e.doc.split("\n"):
+          lineno += 1
+          if lineno >= e.lineno - 3 and lineno <= e.lineno + 3:
+            boot_logger.error(str(lineno).rjust(5, " ") + ": " + line.rstrip())
+            if lineno == e.lineno:
+              boot_logger.error("".rjust(len(str(lineno)), "!").rjust(5, " ") + ":" + "^".rjust(e.colno, " "))
+      return False
+    except:
+      boot_logger.exception("Error reading configuration file")
+      return False
     if 'include' in fconfig:
       if not isinstance(fconfig['include'], list):
         boot_logger.error("Error reading configuration file \"" + str(f) + "\": include must be a list of file specifications")
@@ -184,6 +186,7 @@ def boot():
 def _on_sigterm(signum, frame):
   # Ignore further SIGTERMs, so they don't interrupt destroy()
   signal.signal(signal.SIGTERM, signal.SIG_IGN)
+  node_system.request_stop()
   raise KeyboardInterrupt()
 
 def boot_test():
@@ -232,7 +235,8 @@ def boot_publish():
   broker = node_system.system.broker()
   broker.config({'publish_before_connection_policy': 'connect'})
   broker.publish(args.topic, args.payload, args.qos if args.qos != None else 0, args.retain if args.retain != None else False)
-  destroy()
+  # The node has not been initialized (init_env), so there is nothing else to destroy
+  broker.destroy()
   
 if __name__ == '__main__':
   sys.exit(0 if boot() else 1)

@@ -116,7 +116,7 @@ def test_run(entries):
     assertSubscribe = {'automato/metadata': {
       "from_node": "TEST",
       "time": ('d', t1),
-      "nodes": {"TEST": {"description": "", "time": ('d', t0, 5) }, "OTHERNODE": {"description": "", "time": ('d', t1)}},
+      "nodes": {"TEST": {"description": "", "time": ('d', t0, 5), "versions": ("*", ) }, "OTHERNODE": {"description": "", "time": ('d', t1)}},
       'entries': {
         'nodes@TEST': ('*', ), 'scripting@TEST': ('*', ),
         'light1@TEST': {'publish': {'device/light1/status': {'type': 'int', 'events': {'output': 'js:({value: payload})'}}}, 'subscribe': {'device/light1/set': {'actions': {'output-set': "js:params['value']"}}}, 'type': 'device'},
@@ -140,6 +140,7 @@ def test_run(entries):
     assertSubscribe = { 'automato/data': {
       "from_node": "TEST", 
       "time": ('d', t2),
+      "nodes": ('*', ),
       "entries": {
         "nodes@TEST": ('*', ), "scripting@TEST": ('*', ),  "light1@TEST": ('*', ), 
         "otherbutton1@OTHERNODE": ('*', ), "otherlight2@OTHERNODE": ('*', )
@@ -168,7 +169,7 @@ def test_run(entries):
     assertSubscribe = {'automato/metadata': {
       "from_node": "TEST",
       "time": ('d', t1),
-      "nodes": {"TEST": {"description": "", "time": ('d', t0, 5) }, "OTHERNODE": {"description": "", "time": ('d', t1)}},
+      "nodes": {"TEST": {"description": "", "time": ('d', t0, 5), "versions": ("*", ) }, "OTHERNODE": {"description": "", "time": ('d', t1)}},
       'entries': {
         'nodes@TEST': ('*', ), 'scripting@TEST': ('*', ),
         'light1@TEST': {'publish': {'device/light1/status': {'type': 'int', 'events': {'output': 'js:({value: payload})'}}}, 'subscribe': {'device/light1/set': {'actions': {'output-set': "js:params['value']"}}}, 'type': 'device'},

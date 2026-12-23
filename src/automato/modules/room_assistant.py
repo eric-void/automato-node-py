@@ -38,7 +38,7 @@ def entry_install(installer_entry, entry, conf):
       'status': {
         'topic': '/^room-assistant/entity/' + str(conf["room_assistant_instance"]) + '/(device-tracker|bluetooth-low-energy-presence-sensor)/ble-' + str(conf["ble_id"]) + '(-tracker)?$/',
         'description': _('Data received by BLE/room-assistant device {caption}'),
-        'notify': _('Data received by BLE/room-assistant device {caption} is: {{payload}}').format(caption = entry.definition['caption']),
+        'notify': _('Data received by BLE/room-assistant device {caption} is: {{payload}}').format(caption = entry.caption),
         #'notify_level': 'debug',
         'events': {
           'connected' : 'js:((typeof payload == "object") && "entity" in payload && "state" in payload["entity"] && (' + json.dumps(installer_entry.config["connected_states"]) + '.indexOf(payload["entity"]["state"]) >= 0 || ' + json.dumps(installer_entry.config["disconnected_states"]) + '.indexOf(payload["entity"]["state"]) >= 0) ? {"value": ' + json.dumps(installer_entry.config["connected_states"]) + '.indexOf(payload["entity"]["state"]) >= 0 ? 1 : 0 } : null)',

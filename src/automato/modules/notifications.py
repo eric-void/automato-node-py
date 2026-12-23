@@ -32,16 +32,16 @@ definition = {
     },
     "notifications/subscribe/#": {
       "description": _("Subscribe client to a notification pattern"),
-      "topic_syntax": "notifications/subscribe/[LEVEL]/[TYPE]/[TOPIC]",
-      "topic_syntax_description": "LEVEL = _|string|string_, TYPE=_|string, TOPIC=_|string",
+      "topic_syntax": "notifications/subscribe/[LEVEL]/[TOPIC]",
+      "topic_syntax_description": "LEVEL = _|string|string_, TOPIC=_|string",
       "payload_syntax": "[CLIENT_TYPE]:[CLIENT_DATA]",
       "handler": 'on_notifications_subscribe',
       "response": [ "notifications/response" ]
     },
     "notifications/unsubscribe/#": {
       "description": _("Unsubscribe client to a previously subscribed notification pattern"),
-      "topic_syntax": "notifications/unsubscribe/[LEVEL]/[TYPE]/[TOPIC]",
-      "topic_syntax_description": "LEVEL = _|string|string_, TYPE=_|string, TOPIC=_|string",
+      "topic_syntax": "notifications/unsubscribe/[LEVEL]/[TOPIC]",
+      "topic_syntax_description": "LEVEL = _|string|string_, TOPIC=_|string",
       "payload_syntax": "[CLIENT_TYPE]:[CLIENT_DATA]",
       "type": "string",
       "handler": 'on_notifications_unsubscribe',
@@ -162,12 +162,15 @@ def notification_receive(entry, topic, string, notify_level):
   if old > 0:
     del history[:old]
 
-_re_topic_matches = re.compile('^([^/]+)(?:/([^/]+))?$')
+_re_topic_matches = re.compile('^([^/]+)(?:/(.+))?$')
 
 def topic_matches(topic, level, pattern, entry):
+  """
+  @param pattern "LEVEL[/TOPIC]", LEVEL = _|level|level_ (this level and the higher ones), TOPIC = _|topic (it can contain "/"). An obsolete TYPE part ("LEVEL/_/TOPIC") is ignored
+  """
   p = _re_topic_matches.match(pattern)
   if p:
-    if (p.group(1) == '_' or level == p.group(1) or (p.group(1)[-1] == '_' and level in notifications_levels and p.group(1)[0:-1] in notifications_levels and notifications_levels[level] >= notifications_levels[p.group(1)[0:-1]])) and (p.group(2) is None or p.group(2) == '_' or topic == p.group(2)):
+    if (p.group(1) == '_' or level == p.group(1) or (p.group(1)[-1] == '_' and level in notifications_levels and p.group(1)[0:-1] in notifications_levels and notifications_levels[level] >= notifications_levels[p.group(1)[0:-1]])) and (p.group(2) is None or p.group(2) in ['_', '_/_'] or topic == p.group(2) or '_/' + topic == p.group(2)):
       return True
 
 # Pubblica "notifications/history" quando richiesto da "notifications/history/get"
@@ -181,7 +184,7 @@ def on_notifications_subscribe(entry, subscribed_message):
   if type(subscribed_message.payload) != str:
     return
   
-  matches = re.search('/subscribe/(([^/]+)(?:/([^/]+))?)$', subscribed_message.topic)
+  matches = re.search('/subscribe/(([^/]+)(?:/(.+))?)$', subscribed_message.topic)
   data = re.search('^([^:]+):(.*)$', subscribed_message.payload)
   
   if matches and data:
@@ -200,7 +203,7 @@ def on_notifications_unsubscribe(entry, subscribed_message):
   if type(subscribed_message.payload) != str:
     return
   
-  matches = re.search('/unsubscribe/(([^/]+)(?:/([^/]+))?)$', subscribed_message.topic)
+  matches = re.search('/unsubscribe/(([^/]+)(?:/(.+))?)$', subscribed_message.topic)
   data = re.search('^([^:]+):(.*)$', subscribed_message.payload)
   
   if matches and data:

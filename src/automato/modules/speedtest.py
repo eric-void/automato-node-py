@@ -45,6 +45,9 @@ definition = {
 }
 
 def on_speedtest_get(entry, subscribed_message):
+  publish_last_result(entry)
+
+def publish_last_result(entry):
   if 'last_download' in entry.data:
     err = 'last_error' in entry.data and entry.data['last_error']
     entry.publish('./speedtest', {
@@ -59,7 +62,7 @@ def on_speedtest_get(entry, subscribed_message):
       'time': entry.data['last_time']
     })
   else:
-    entry.publish('', {'error': _('No previous test found')} )
+    entry.publish('./speedtest', { 'download_bps': -1, 'download_mbps': -1, 'upload_bps': -1, 'upload_mbps': -1, 'ping_ms': -1, 'server_id': -1, 'server_name': '', 'error': _('No previous test found'), 'time': system.time() })
 
 def publish(entry, topic, definition):
   entry.data['last_time'] = system.time()
@@ -79,11 +82,11 @@ def publish(entry, topic, definition):
     entry.data['last_error'] = False
     logging.debug("#{id}> Speedtest done.".format(id = entry.id))
   except:
-    logging.exception()
+    logging.exception("#{id}> speedtest failed".format(id = entry.id))
     entry.data['last_download'] = -1
     entry.data['last_upload'] = -1
     entry.data['last_ping'] = -1
     entry.data['last_server_id'] = -1
     entry.data['last_server_name'] = ""
     entry.data['last_error'] = str(sys.exc_info()[0]) + " - " + str(sys.exc_info()[1])
-  on_speedtest_get(entry, topic, None, None)
+  publish_last_result(entry)

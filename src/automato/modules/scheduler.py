@@ -104,6 +104,7 @@ def load(entry):
 
 def job_load(entry, job):
   jid = None
+  job = dict(job) # The definition of the entry must not be changed (it's used again if the entry is reloaded)
   if 'run_interval' in job or 'run_cron' in job:
     if 'id' in job:
       jid = job['id']
@@ -117,7 +118,10 @@ def job_load(entry, job):
           break;
         i = i + 1
     if jid in entry.scheduler_oldjobs:
-      job = { ** entry.scheduler_oldjobs[jid], ** job }
+      # Only the state of the job is restored: the rest comes from the current definition (stored one could have keys no more present)
+      old = entry.scheduler_oldjobs[jid]
+      same_schedule = old.get('run_cron') == job.get('run_cron') and old.get('run_interval') == (utils.read_duration(job['run_interval']) if 'run_interval' in job else None)
+      job = { ** { k: old[k] for k in ['enabled', 'timer_to', 'last_run'] + (['next_run'] if same_schedule else []) if k in old }, ** job }
     
     if 'do' in job and isinstance(job['do'], str):
       job['do'] = [ job['do'] ]
@@ -210,7 +214,7 @@ def run(entry):
         if now >= job['next_run']:
           run_job(entry, job)
           job['last_run'] = now
-          job_set_next_run(job)
+          job_set_next_run(job, future = True)
           changed = True
 
   if changed:
@@ -228,9 +232,15 @@ def run_job(entry, job):
       for do in job['do']:
         system.do_action(do, {}, reference_entry_id = job['entry_id'] if 'entry_id' in job else None, if_event_not_match = job['do_if_event_not_match'] if 'do_if_event_not_match' in job else False)
 
-def job_set_next_run(job):
+def job_set_next_run(job, future = False):
+  """
+  @param future True if the job has just been run: next_run must be in the future, runs missed in the meantime (job disabled, node stopped) are skipped
+  """
   now = system.time()
   t = job['next_run'] if 'next_run' in job and job['next_run'] else now
+  if future and t < now:
+    # Intervals are counted from the first run, so its schedule doesn't change
+    t = now if 'run_cron' in job else now - (now - t) % job['run_interval']
   first = True # at least a cycle must be done (the loop should be a do ... while)
   while first or (job['max_delay'] > 0 and now >= job['next_run'] + job['max_delay']):
     if 'run_cron' in job:

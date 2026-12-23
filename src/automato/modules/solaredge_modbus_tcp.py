@@ -194,7 +194,7 @@ def publish(entry, topic, definition):
     batteries = inverter.batteries()
     for battery, params in batteries.items():
       values = params.read_all()
-      filtered = "lifetime_export_energy_counter" not in values or "lifetime_export_energy_counter" not in values or "instantaneous_voltage" not in values or (_float_is_zero(_get_value("lifetime_export_energy_counter", values)) and _float_is_zero(_get_value("lifetime_export_energy_counter", values)) and _float_is_zero(_get_value("instantaneous_voltage", values)))
+      filtered = "lifetime_export_energy_counter" not in values or "lifetime_import_energy_counter" not in values or "instantaneous_voltage" not in values or (_float_is_zero(_get_value("lifetime_export_energy_counter", values)) and _float_is_zero(_get_value("lifetime_import_energy_counter", values)) and _float_is_zero(_get_value("instantaneous_voltage", values)))
       if not filtered:
         battery = battery.lower()
         battery_data[battery] = {}

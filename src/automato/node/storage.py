@@ -128,7 +128,7 @@ def storeData(entry, blocking = True, timeout = -1):
       entry.store_backup_saved = signature
       entry.store_backup_time = system.time()
     return True
-  except:
+  except Exception: # Not KeyboardInterrupt: it's the request to stop the node
     logging.exception("#{id}> failed storing data".format(id = entry.id))
     return False
   finally:
@@ -148,7 +148,7 @@ def _storeDataTo(entry, filename, data):
       os.fsync(f.fileno())
     os.replace(tmp, path + '/' + filename)
     return True
-  except:
+  except Exception:
     logging.exception("#{id}> storage: failed storing data to {filename}".format(id = entry.id, filename = filename))
     try:
       if os.path.isfile(tmp):
