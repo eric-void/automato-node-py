@@ -267,7 +267,7 @@ class NodesVersionsTest(NodeTestCase):
     expected = version.versions()
     self.assertEqual(expected['node'], version.VERSION)
     self.assertEqual(expected['core'], core_version.VERSION)
-    self.assertIn(expected['scripting_engine'], ['js2py', 'quickjs'])
+    self.assertEqual(expected['scripting_engine'], 'quickjs')
     metadata = [m for m in self.broker.published if m['topic'] == 'automato/metadata']
     self.assertTrue(metadata)
     self.assertEqual(utils.json_import(metadata[-1]['payload'])['nodes']['test']['versions'], expected)

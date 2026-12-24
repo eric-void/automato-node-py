@@ -27,23 +27,7 @@ pip install -r automato-core-py/requirements.txt
 pip install -r automato-node-py/requirements.txt
 ```
 
-The core evaluates the expressions of definitions with Js2Py. The PyPI release does not work after Python 3.11: on newer versions install a patched fork **before** the requirements, otherwise pip keeps the PyPI one (same version number):
-
-```sh
-pip install 'Js2Py @ git+https://github.com/a-j-albert/Js2Py.git@cc64a715727f110b79310b8031e0ade9c501d5d3'
-```
-
-### QuickJS scripting engine
-
-Js2Py is the default engine; QuickJS is faster and works on every Python version (`"scripting-engine": "quickjs"` in the configuration, see [Node configuration](configuration.md#keys)). It needs the `quickjs-ng` package:
-
-```sh
-pip install -r automato-core-py/requirements-quickjs.txt
-```
-
-PyPI has wheels for Linux x86_64/aarch64, Windows and macOS, not for OpenWrt armv7, which has no compiler: build the wheel on a PC and copy it to the node (see [On OpenWrt](#quickjs-on-openwrt)).
-
-At startup the node logs `scripting_js> scripting engine: quickjs` (or `js2py`). If the configured engine cannot be loaded (for example `quickjs-ng` is not installed) it logs an error and uses the other one, so the node starts anyway. To switch back, set `"scripting-engine": "js2py"` and restart: keep Js2Py installed as long as you want to be able to do it.
+The core evaluates the JavaScript expressions of definitions with [QuickJS](https://github.com/eric-void/automato-core-py/blob/master/docs/scripting.md#engine-of-the-python-core), from the `quickjs-ng` package: without it the node does not start. PyPI has wheels for Linux x86_64/aarch64, Windows and macOS, not for OpenWrt armv7, which has no compiler: there, build the wheel on a PC and install it **before** the requirements (see [QuickJS on OpenWrt](#quickjs-on-openwrt)).
 
 Modules with external dependencies have their own requirements file, next to the module: `src/automato/modules/<module>-requirements.txt`. Install only the ones you use, or all of them with:
 
@@ -99,7 +83,7 @@ The user must be able to write the storage and log paths of the configuration.
 /etc/init.d/automato start
 ```
 
-On a router CPU and memory are limited: keep `listen_all_events` off, prefer `log-level: info`, use the [QuickJS engine](#quickjs-scripting-engine) (about 3 times faster than Js2Py on an armv7 router), and run heavy modules (history, InfluxDB, Telegram) on another node.
+On a router CPU and memory are limited: keep `listen_all_events` off, prefer `log-level: info`, and run heavy modules (history, InfluxDB, Telegram) on another node.
 
 ### QuickJS on OpenWrt
 
@@ -116,11 +100,11 @@ python3 -c "import quickjs; print(quickjs.Context().eval('[1, 2].map(x => x * 2)
 rm /tmp/quickjs_ng-*.whl
 ```
 
-Then set `"scripting-engine": "quickjs"` in the configuration and restart the node (`/etc/init.d/automato restart`); the log must show `scripting_js> scripting engine: quickjs`. Add the wheel to the list of packages to reinstall after a firmware upgrade.
+Then install the other requirements: pip finds `quickjs-ng` already installed. Add the wheel to the list of packages to reinstall after a firmware upgrade.
 
 ## With Docker
 
-The [Dockerfile](../Dockerfile) builds an image with the node, the core and all the module dependencies (Python 3.13, both scripting engines: Js2Py fork and QuickJS). It is built from the directory that contains both checkouts:
+The [Dockerfile](../Dockerfile) builds an image with the node, the core and all the module dependencies (Python 3.13). It is built from the directory that contains both checkouts:
 
 ```sh
 docker build -f automato-node-py/Dockerfile -t automato-node:local .

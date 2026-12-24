@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build a quickjs-ng wheel (QuickJS scripting engine, "scripting-engine": "quickjs") for a platform without PyPI wheels, as OpenWrt armv7.
+# Build a quickjs-ng wheel (QuickJS, the engine of the JavaScript snippets) for a platform without PyPI wheels, as OpenWrt armv7.
 # It builds in an Alpine container (musl, as OpenWrt); the wheel is abi3, so it works on every CPython >= 3.10.
 # Needs docker and, for a foreign architecture, qemu user emulation (Arch Linux: pacman -S qemu-user-static qemu-user-static-binfmt,
 # then systemctl restart systemd-binfmt). It takes a few minutes under emulation.

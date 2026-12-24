@@ -35,7 +35,7 @@ None.
 - Js2Py fork not installed: PyPI's `Js2Py 0.74` (from core requirements) has
   the same version as the fork, so pip kept it and `import js2py` failed on
   Python 3.13 ("Your python version made changes to the bytecode"). The fork is
-  now installed first.
+  now installed first. Update (2026-12-24): Js2Py is no longer used.
 - `nut2` failed the build on Python 3.13 (see above).
 - `ping` missing from the image (`net` module, `wan-connected-check-method:
   ping`): added `iputils-ping`.

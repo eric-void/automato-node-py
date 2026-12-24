@@ -11,11 +11,11 @@ import platform
 from automato.core import version as core_version
 from automato.core import scripting_js
 
-VERSION = '1.0.7'
+VERSION = '1.0.8'
 
 def versions():
   """
-  Versions of the running node: node, core, python and the scripting engine actually loaded
+  Versions of the running node: node, core, python and the scripting engine
   """
   return {
     'node': VERSION,
