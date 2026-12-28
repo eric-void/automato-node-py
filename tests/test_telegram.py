@@ -27,9 +27,9 @@ class TelegramNotificationTest(NodeTestCase):
     } },
   ]
 
-  def text(self, level, topic = 'device/cam/health', message = 'msg'):
+  def text(self, level, topic = 'device/cam/health', message = 'msg', notify_type = None):
     e = self.entry('telegram')
-    return e.module.notification_text(e, topic, message, level)
+    return e.module.notification_text(e, topic, message, level, notify_type)
 
   def test_icons(self):
     self.assertEqual(self.text('info'), '\U0001f535 msg (info notification from device/cam/health)')
@@ -38,6 +38,17 @@ class TelegramNotificationTest(NodeTestCase):
     self.assertEqual(self.text('unknown'), 'msg (unknown notification from device/cam/health)')
     self.entry('telegram').config['icons'] = {}
     self.assertEqual(self.text('warn'), 'msg (warn notification from device/cam/health)')
+
+  def test_icon_of_the_type(self):
+    self.assertEqual(self.text('warn', notify_type = 'recovery'), '\U0001f7e2 msg (warn notification from device/cam/health)')
+    self.assertEqual(self.text('critical', notify_type = 'recovery')[0], '\U0001f7e2')
+    self.assertEqual(self.text('warn', notify_type = 'event')[0], '\U0001f535')
+    # A problem, or an unknown type, has the icon of its level
+    for level in ['warn', 'error', 'critical']:
+      self.assertEqual(self.text(level, notify_type = 'problem'), self.text(level))
+      self.assertEqual(self.text(level, notify_type = 'other'), self.text(level))
+    self.entry('telegram').config['icons'] = {}
+    self.assertEqual(self.text('warn', notify_type = 'recovery'), 'msg (warn notification from device/cam/health)')
 
   def test_ip(self):
     self.assertNotIn('[', self.text('warn'))

@@ -142,7 +142,7 @@ An entry that matches more rules gets all of them in `conf`; an entry loaded lat
 | `entry_invoke_threaded(entry, method, *args)` | Same, in a thread (one at a time per method) |
 | `entry_invoke_delayed(entry, timer_key, delay, method, *args)` / `cancel_entry_invoke_delayed(entry, timer_key)` | Timers |
 | `entries_invoke(method, *args)` | Calls a method on every entry that implements it |
-| `entries_implements(method)` | Entries implementing a method (a module can offer a service: `notifications_send` is implemented by `telegram` and `notifications-webpush`) |
+| `entries_implements(method)` | Entries implementing a method (a module can offer a service: `notifications_send` is implemented by `telegram` and `notifications-webpush`; from node 1.0.9 it has one more parameter, `notify_type`) |
 
 The core functions (`system.on_event`, `system.do_action`, `system.event_get`...) are described in the [core API](https://github.com/eric-void/automato-core-py/blob/master/docs/python-api.md).
 

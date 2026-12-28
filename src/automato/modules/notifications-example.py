@@ -25,6 +25,6 @@ def notifications_matches(entry, driver, data_passed, data_saved, pattern):
     return data_passed and data_saved and data_passed['keys']['auth'] == data_saved['keys']['auth']
 
 # Effettua l'invio di una notifica (definitiva da topic + message)
-def notifications_send(entry, driver, data, pattern, topic, message, notify_level):
+def notifications_send(entry, driver, data, pattern, topic, message, notify_level, notify_type = None):
   if driver == "webpush":
     sendto(data, message)

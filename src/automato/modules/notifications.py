@@ -95,7 +95,7 @@ def on_all_messages(entry, subscribed_message):
     if max_level < min_level:
       continue
     if pm.notificationString():
-      notification_receive(entry, pm.topic, pm.notificationString(), pm.notificationLevelString())
+      notification_receive(entry, pm.topic, pm.notificationString(), pm.notificationLevelString(), pm.notificationType())
 
 def _level_value(level, unknown):
   return notifications_levels[level] if isinstance(level, str) and level in notifications_levels else unknown
@@ -137,11 +137,11 @@ def _min_useful_level(entry):
 #def on_notify(entry, topic = None, payload = None, matches = None, source_entry = None, listened_events = {}):
 #  notification_receive(entry, matches[2], payload, matches[1])
 
-def notification_receive(entry, topic, string, notify_level):
+def notification_receive(entry, topic, string, notify_level, notify_type = None):
   for s in entry.notification_subscriptions:
     if topic_matches(topic, notify_level, s["pattern"], entry):
       for target_entry in node.entries_implements('notifications_send'):
-        node.entry_invoke(target_entry, 'notifications_send', s["driver"], s["data"], s["pattern"], topic, string, notify_level)
+        node.entry_invoke(target_entry, 'notifications_send', s["driver"], s["data"], s["pattern"], topic, string, notify_level, notify_type)
 
   if entry.config['notify_send'] and notifications_levels[notify_level] >= notifications_levels[entry.config['notify_send_level']]:
     entry.publish("notify/" + notify_level + "/" + topic, string)
@@ -152,7 +152,10 @@ def notification_receive(entry, topic, string, notify_level):
   
   t = system.time()
   history = entry.data['history']
-  history.append({'time': t, 'level': notify_level, 'topic': topic, 'message': str(string)})
+  item = {'time': t, 'level': notify_level, 'topic': topic, 'message': str(string)}
+  if notify_type:
+    item['type'] = notify_type
+  history.append(item)
   # History is ordered by time: old items are at the beginning
   old = 0
   while old < len(history) and t - history[old]['time'] > entry.config["history_length"]:

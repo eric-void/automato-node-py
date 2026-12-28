@@ -133,6 +133,7 @@ class NetProbeStateTest(NodeTestCase):
     self.ns = self.probe.module
     self.broker.published.clear()
     fake_notifier.sent.clear()
+    fake_notifier.sent_types.clear()
     self.receive('notifications/subscribe/_', 'fake:chat1')
 
   def tearDown(self):
@@ -186,6 +187,7 @@ class NetProbeStateTest(NodeTestCase):
     out = self.reachable(self.run_checks('camera', [OK, FAIL, OK, OK]))
     self.assertEqual([(p['value'], p['changed']) for p in out], [(1, True)])
     self.assertEqual(self.notified('warn'), [('Camera answers again, after 40.0 seconds', 'warn')])
+    self.assertEqual([t for s, t in zip(fake_notifier.sent, fake_notifier.sent_types) if s[3] in ['critical', 'warn']], ['problem', 'recovery'])
     self.assertEqual(system.entry_event_get('camera@test', 'reachable')['value'], 1)
 
   def test_state_is_published_again_without_new_notifications(self):

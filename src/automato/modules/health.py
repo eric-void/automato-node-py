@@ -103,8 +103,9 @@ def entry_load(self_entry, entry):
           'type': 'object',
           'retain': 1,
           'notify': _("{caption} health is changed to: {payload[value]}"),
+          'notify_type': 'recovery',
           'notify_if': {
-            'js:payload["value"] == "failure" || payload["value"] == "dead"': { 'notify_level': 'warn', 'notify': _("{caption} health is changed to: {payload[value]} ({payload[reason]})"), 'notify_next_level': 'warn'},
+            'js:payload["value"] == "failure" || payload["value"] == "dead"': { 'notify_level': 'warn', 'notify_type': 'problem', 'notify': _("{caption} health is changed to: {payload[value]} ({payload[reason]})"), 'notify_next_level': 'warn'},
           },
           'events': {
             'alive': "js:('value' in payload && payload['value'] in {'alive':0, 'dead':0, 'idle':0} ? { value: payload['value'] != 'dead'} : null)",

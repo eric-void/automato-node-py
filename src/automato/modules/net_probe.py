@@ -57,8 +57,8 @@ definition = {
       'notify_level': 'debug',
       'notify': _('{payload[caption]}: {payload[up]} devices of {payload[total]} answer'),
       'notify_if': {
-        "js:payload['changed'] && payload['value'] == 0": { 'notify_level': 'critical', 'notify': _('{payload[caption]}: ALL the devices do not answer ({payload[members]})') },
-        "js:payload['changed'] && payload['value'] == 1": { 'notify_level': 'warn', 'notify': _('{payload[caption]}: at least one device answers again ({payload[members]})') },
+        "js:payload['changed'] && payload['value'] == 0": { 'notify_level': 'critical', 'notify_type': 'problem', 'notify': _('{payload[caption]}: ALL the devices do not answer ({payload[members]})') },
+        "js:payload['changed'] && payload['value'] == 1": { 'notify_level': 'warn', 'notify_type': 'recovery', 'notify': _('{payload[caption]}: at least one device answers again ({payload[members]})') },
       },
       'events': {
         'reachable': "js:({ port: payload['name'], value: payload['value'] })",
@@ -104,8 +104,8 @@ def entry_install(installer_entry, entry, conf):
         # Conditions are applied in order: the last matching one wins
         'notify_if': {
           "js:payload['value'] == 0": { 'notify': _('{caption} does not answer for {payload[duration]} seconds ({payload[failures]} failed checks, {payload[error]})') },
-          "js:payload['changed'] && payload['value'] == 0": { 'notify_level': 'critical' },
-          "js:payload['changed'] && payload['value'] == 1": { 'notify_level': 'warn', 'notify': _('{caption} answers again, after {payload[duration]} seconds') },
+          "js:payload['changed'] && payload['value'] == 0": { 'notify_level': 'critical', 'notify_type': 'problem' },
+          "js:payload['changed'] && payload['value'] == 1": { 'notify_level': 'warn', 'notify_type': 'recovery', 'notify': _('{caption} answers again, after {payload[duration]} seconds') },
           "js:payload['glitch']": { 'notify_level': 'info', 'notify': _('{caption} did not answer for {payload[duration]} seconds ({payload[failures]} failed checks, {payload[error]}), not enough to consider it down') },
         },
         'events': {

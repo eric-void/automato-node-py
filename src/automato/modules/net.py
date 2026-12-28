@@ -92,6 +92,10 @@ definition = {
       'description': _('Checks if internet connection is on'),
       'notify': _('Internet connection is {payload}'),
       'notify_change_level': 'warn',
+      'notify_type': 'recovery',
+      'notify_if': {
+        'js:parseInt(payload) == 0': { 'notify_type': 'problem' },
+      },
       'payload': {
         'payload': {
           '0': { 'caption': 'OFF' },

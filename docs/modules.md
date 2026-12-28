@@ -272,7 +272,7 @@ In the entry definition, besides `host`, `protocol` (`tcp`, `rtsp`, `http`), `po
 | `allowed_chats` | List of the ids of the chats (or users) that can send commands: **with an empty list (default) no command is accepted**, because anyone can write to a bot and commands can publish any topic. A refused chat receives its id, to be added here. Notifications are sent to subscribed chats anyway |
 | `notifications_client_id` | Driver name for notification subscriptions (`telegram`) |
 | `quick_commands` | Let chats query topics with short commands |
-| `icons` | Icon at the beginning of notifications, by level (default: ⚪ `debug`, 🔵 `info`, 🟠 `warn`, 🔴 `error`, 🚨 `critical`); `{}` disables them |
+| `icons` | Icon at the beginning of notifications, by [type](https://github.com/eric-void/automato-core-py/blob/master/docs/notifications.md#types) (default: 🟢 `recovery`, 🔵 `event`), or by level for the other ones (default: ⚪ `debug`, 🔵 `info`, 🟠 `warn`, 🔴 `error`, 🚨 `critical`); `{}` disables them |
 | `ip_level` | Notifications of this level or higher (default `warn`) contain the last known IP address of the device, from the `connected` event of `net_sniffer`; empty disables it |
 | `threshold_level`, `threshold_max`, `threshold_duration`, `threshold_duration_max` | Anti-flood: above `threshold_max` messages of at least `threshold_level` in `threshold_duration`, messages are collapsed |
 

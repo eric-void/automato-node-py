@@ -30,7 +30,6 @@ definition = {
     'astral/data': {
       'type': 'object',
       'notify': _('Sun info for today: dawn={payload[dawn]}, sunrise={payload[sunrise]}, noon={payload[noon]}, sunset={payload[sunset]}, dusk={payload[dusk]}'),
-      'notify_type': 'info',
       'events': {
         'clock': [
           "js:({value: payload['ts_dawn'], port: 'astral/dawn'})",

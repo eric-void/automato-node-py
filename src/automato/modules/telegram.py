@@ -53,7 +53,8 @@ definition = {
     "threshold_max": 6,
     "threshold_duration": "4h",
     "threshold_duration_max": "12h",
-    "icons": { "debug": "\u26aa", "info": "\U0001f535", "warn": "\U0001f7e0", "error": "\U0001f534", "critical": "\U0001f6a8" }, # Icon at the beginning of notifications, by level. Use {} to disable
+    # Icon at the beginning of notifications: by type (the "notify_type" of the definition) if it's here, by level otherwise (so a "problem" has the icon of its level). Use {} to disable
+    "icons": { "debug": "\u26aa", "info": "\U0001f535", "warn": "\U0001f7e0", "error": "\U0001f534", "critical": "\U0001f6a8", "recovery": "\U0001f7e2", "event": "\U0001f535" },
     "ip_level": "warn", # Notifications of this level (or higher) contain the ip address of the device, if known. Use "" to disable
     "reduce_http_log": True, # Hide INFO logs of httpx/httpcore (a line for each request to telegram servers)
     "send_timeout": 30, # Max seconds to wait for a message to be sent, before trying again
@@ -347,7 +348,7 @@ def notifications_matches(entry, driver, data_passed, data_saved, pattern):
     return data_passed == data_saved
 
 # Effettua l'invio di una notifica (definitiva da topic + message)
-def notifications_send(entry, driver, chat_id, pattern, topic, message, notify_level):
+def notifications_send(entry, driver, chat_id, pattern, topic, message, notify_level, notify_type = None):
   if driver == entry.config["notifications_client_id"] and entry.config["connect"]:
     #logging.debug("{id}> sending telegram message ...".format(id = entry.id))
     
@@ -371,16 +372,17 @@ def notifications_send(entry, driver, chat_id, pattern, topic, message, notify_l
           _send(entry, chat_id, _("Started collapsing messages..."))
           
         if entry.threshold_collapsed[chat_id]:
-          entry.threshold_queue_collapsed[chat_id].append([system.time(), notify_level, topic, notification_text(entry, topic, message, notify_level)])
+          entry.threshold_queue_collapsed[chat_id].append([system.time(), notify_level, topic, notification_text(entry, topic, message, notify_level, notify_type)])
           return
     
-    _send(entry, chat_id, notification_text(entry, topic, message, notify_level))
+    _send(entry, chat_id, notification_text(entry, topic, message, notify_level, notify_type))
 
-def notification_text(entry, topic, message, notify_level):
+def notification_text(entry, topic, message, notify_level, notify_type = None):
   """
-  Text of a notification: icon of the level (to recognize problems at a glance), message, ip address of the device (if known, from "ip_level" up), level and topic
+  Text of a notification: icon of the type or of the level (to recognize problems at a glance), message, ip address of the device (if known, from "ip_level" up), level and topic
   """
-  icon = entry.config['icons'][notify_level] if isinstance(entry.config['icons'], dict) and notify_level in entry.config['icons'] else ''
+  icons = entry.config['icons'] if isinstance(entry.config['icons'], dict) else {}
+  icon = icons[notify_type] if notify_type and notify_type in icons else (icons[notify_level] if notify_level in icons else '')
   ip = notification_ip(topic) if entry.config['ip_level'] in notifications_levels and notify_level in notifications_levels and notifications_levels[notify_level] >= notifications_levels[entry.config['ip_level']] else None
   return (icon + ' ' if icon else '') + message + (' [' + ip + ']' if ip else '') + ' ' + _("({level} notification from {f})").format(f = topic, level = notify_level)
 

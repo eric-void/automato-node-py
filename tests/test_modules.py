@@ -1,6 +1,7 @@
 # require python3
 # -*- coding: utf-8 -*-
 
+import importlib
 import time
 import unittest
 
@@ -274,6 +275,52 @@ class NodesVersionsTest(NodeTestCase):
     nodes.publish_data(self.entry('nodes'), 'automato/data')
     data = [m for m in self.broker.published if m['topic'] == 'automato/data']
     self.assertEqual(utils.json_import(data[-1]['payload'])['nodes']['test']['versions'], expected)
+
+class NotificationTypesTest(NodeTestCase):
+  """
+  notify_type in the definitions of the modules: passed to the drivers, and stored in the history
+  """
+  entries = [ { 'module': 'notifications' }, { 'module': 'fake_notifier' }, { 'module': 'health', 'config': { 'health-checker-secs': .05 } }, { 'device': 'dev' } ]
+
+  def setUp(self):
+    super().setUp()
+    fake_notifier.sent.clear()
+    fake_notifier.sent_types.clear()
+    self.receive('notifications/subscribe/info_', 'fake:chat1')
+
+  def load_rule(self, module, rule, topic):
+    # Only the publish rule of the module, on a generic item: the module itself would use the network
+    try:
+      definition = importlib.import_module('automato.modules.' + module).definition['publish'][rule]
+    except ImportError as e:
+      self.skipTest(str(e))
+    keys = ['type', 'notify', 'notify_level', 'notify_change_level', 'notify_type', 'notify_if', 'payload']
+    system.entry_load([{ 'item': module + '_rule', 'publish': { topic: { k: definition[k] for k in keys if k in definition } } }], id_from_definition = True)
+
+  def types(self, topic, payloads):
+    fake_notifier.sent.clear()
+    fake_notifier.sent_types.clear()
+    for p in payloads:
+      self.receive(topic, p)
+    return [(s[3], t) for s, t in zip(fake_notifier.sent, fake_notifier.sent_types) if s[1] == topic]
+
+  def test_health(self):
+    topic = self.entry('dev').topic('health')
+    self.assertEqual(self.types(topic, [{ 'value': 'dead', 'reason': 'x' }, { 'value': 'alive', 'reason': '' }]), [('warn', 'problem'), ('warn', 'recovery')])
+    self.assertEqual([h.get('type') for h in self.entry('notifications').data['history'] if h['topic'] == topic], ['problem', 'recovery'])
+
+  def test_no_type(self):
+    system.entry_load([{ 'item': 'plain', 'publish': { 'plain/value': { 'type': 'int', 'notify': 'Plain {payload}' } } }], id_from_definition = True)
+    self.assertEqual(self.types('plain/value', [1]), [('info', None)])
+    self.assertNotIn('type', self.entry('notifications').data['history'][-1])
+
+  def test_net_wan_connected(self):
+    self.load_rule('net', './wan-connected', 'net/wan-connected')
+    self.assertEqual(self.types('net/wan-connected', [1, 0, 1]), [('info', 'recovery'), ('warn', 'problem'), ('warn', 'recovery')])
+
+  def test_nut_ups_status(self):
+    self.load_rule('nut', './var/ups_status', 'nut/ups_status')
+    self.assertEqual([t for l, t in self.types('nut/ups_status', ['OL CHRG', 'OB DISCHRG', 'OL', 'OL RB', 'BYPASS'])], ['recovery', 'problem', 'recovery', 'problem', None])
 
 if __name__ == '__main__':
   unittest.main()

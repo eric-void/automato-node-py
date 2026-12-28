@@ -26,7 +26,7 @@ def notifications_matches(entry, driver, data_passed, data_saved, pattern):
     data_saved = utils.json_import(data_saved)
     return data_passed and data_saved and data_passed['keys']['auth'] == data_saved['keys']['auth']
 
-def notifications_send(entry, driver, data, pattern, topic, message, notify_level):
+def notifications_send(entry, driver, data, pattern, topic, message, notify_level, notify_type = None):
   if driver == "webpush":
     logging.debug('#{id}> send webpush notification ({line}, {message})'.format(id = entry.id, line = data, message = message))
     try:

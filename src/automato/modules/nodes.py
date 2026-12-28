@@ -31,6 +31,7 @@ definition = {
       'description': _('Detected a non-responding node, it will be considered as dead for next metadata broadcast'),
       'type': 'object',
       'notify_level': 'critical',
+      'notify_type': 'problem',
       'notify': _('Automato node "{payload[name]}" is dead, last seen at {payload[last_seen!strftime(%Y-%m-%d %H:%M:%S)]}'),
     }
   },

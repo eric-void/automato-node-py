@@ -105,8 +105,8 @@ definition = {
   'entry_topic': 'device-id', # Se specificato DEVE essere univoco per entry. Se non specificato ne viene impostato uno di default <device|module|item>/<id>. I topic che iniziano per "@" lo usano
   'topic_root': 'home', # Se specificato da una base per i topic che iniziano per ".". Se non specificato viene impostato uguale a entry_topic
   # Sono riportati come valori di default per gli altri livelli di notify (publish, subscribe...)
-  'notify_type': 'core', # Usato per la notifica "notify/NOTIFY_TYPE/NOTIFY_LEVEL/TOPIC". Default: 'unknown'
-  'notify_level': 'debug|info|warn|error|critical', # Usato per la notifica "notify/NOTIFY_TYPE/NOTIFY_LEVEL/TOPIC". Default: 'info'
+  'notify_type': 'problem|recovery|event', # Tipo di notizia (problema, buona notizia, evento neutro), usato per l'icona. Default: nessuno (icona in base al livello). Non vale per i topic che hanno un loro notify_level
+  'notify_level': 'debug|info|warn|error|critical', # Usato per la notifica "notify/NOTIFY_LEVEL/TOPIC". Default: 'info'
   'notify_change_level': '...', # Default per tutti i topic: un notify_if del topic che imposta notify_level vince su questo (vedi sotto)
   'event_keys': ['...'], # I nomi dei parametri degli eventi che permettono di discriminare eventi diversi, con lo stesso nome. La cache degli eventi (per event_get) e il changed_params dipendono da questo. Il default è ['port', 'channel']. Ad esempio event_get('x.output(js:params['port'] == '1') deve dare un risultato diverso (e cachato a parte) di params['port'] == '2'.
 
@@ -165,6 +165,7 @@ definition = {
       'notify_level': '', # Se specificato, usa questo invece di metadata['notify_level'] 
       'notify_change_level': '', # Usa questo livello se il payload del topic cambia rispetto al precedente (ma non se un notify_if che matcha imposta notify_level senza notify_change_level: vince il notify_if)
       'notify_change_duration': '30m', # Se specificato, se il payload cambia usa notify_change_level, poi per almeno X tempo non lo usa piu' (usa il notify_level standard)
+      # Un notify_if che imposta notify_level senza notify_type annulla il notify_type impostato prima (dalla definizione o da un altro notify_if)
       'notify_if': {
         "js:payload == 'Offline'": { 'notify_level': 'warn', 'notify_change_level': ..., 'notify_type': ..., 'notify': ..., 'notify_handler': ..., 'notify_next_level': ... }, # notify_next_level si può usare solo in notify_if: nel caso l'espressione sia matchata, usa il livello specificato per il messaggio SUCCESSIVO },
         # Precedenza del livello: notify_next_level (del messaggio precedente) > notify_change_level (se il testo cambia) > notify_level > 'info'.

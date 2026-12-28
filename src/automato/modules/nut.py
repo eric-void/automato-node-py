@@ -63,6 +63,11 @@ definition = {
       'type': 'string',
       'notify': _('Current UPS status is: {payload}'),
       'notify_level': 'info',
+      # Flags of the status, separated by spaces: OL = online (power is back), OB = on battery, LB = low battery, RB = replace battery, OVER = overload
+      'notify_if': {
+        "js:/\\bOL\\b/.test(payload)": { 'notify_type': 'recovery' },
+        "js:/\\b(OB|LB|RB|OVER)\\b/.test(payload)": { 'notify_type': 'problem' },
+      },
       'events': {
         "connected": "js:({value: payload.indexOf('OL') >= 0 || payload.indexOf('OB') >= 0 ? 1 : 0 })",
         "output": [
