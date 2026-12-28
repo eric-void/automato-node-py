@@ -38,6 +38,7 @@ from telegram.ext import MessageHandler
 from automato.core import system
 from automato.core import utils
 from automato.core.notifications import notifications_levels
+from automato.node import node_system as node
 
 definition = {
   'config': {
@@ -49,10 +50,13 @@ definition = {
     "quick_commands": True,
     "quick_commands_regexp": "^(?:home/)?(?:get-)?(.*?)(?:/get)?$",
     "log": False,
+    # Limits on the notifications up to "threshold_level" (the higher ones are always sent immediately). @see notifications_send
     "threshold_level": "warn",
-    "threshold_max": 6,
+    "burst_time": "60s", # Notifications are sent together this time after the first one, as a single message (e.g. many devices disconnected at the same moment). Use 0 to disable
+    "threshold_entry_max": 4, # Over this number of notifications of the same entry in "threshold_duration", the ones of that entry are collapsed. Use 0 to disable
+    "threshold_max": 12, # Over this number of messages in "threshold_duration", all of them are collapsed. Use 0 to disable
     "threshold_duration": "4h",
-    "threshold_duration_max": "12h",
+    "threshold_duration_max": "12h", # Collapsed notifications are sent after this time, even if there are still too many
     # Icon at the beginning of notifications: by type (the "notify_type" of the definition) if it's here, by level otherwise (so a "problem" has the icon of its level). Use {} to disable
     "icons": { "debug": "\u26aa", "info": "\U0001f535", "warn": "\U0001f7e0", "error": "\U0001f534", "critical": "\U0001f6a8", "recovery": "\U0001f7e2", "event": "\U0001f535" },
     "ip_level": "warn", # Notifications of this level (or higher) contain the ip address of the device, if known. Use "" to disable
@@ -83,16 +87,7 @@ def init(entry):
       logging.warning("{id}> no allowed_chats in configuration: commands sent to the bot will be refused".format(id = entry.id))
     entry.telegram_refused_chats = set()
 
-    # threshold_config
-    entry.threshold_level = notifications_levels[entry.config["threshold_level"]] if entry.config["threshold_level"] in notifications_levels else -1
-    entry.threshold_max = entry.config["threshold_max"]
-    entry.threshold_duration = utils.read_duration(entry.config["threshold_duration"])
-    entry.threshold_duration_max = utils.read_duration(entry.config["threshold_duration_max"])
-    # threshold state (by chat_id)
-    entry.threshold_lock = {}
-    entry.threshold_collapsed = {}
-    entry.threshold_queue_collapsed = {}
-    entry.threshold_queue_win = {}
+    _limits_init(entry)
     
     # https://docs.python-telegram-bot.org/en/stable/telegram.ext.applicationbuilder.html
     builder = Application.builder().token(entry.config['token'])
@@ -302,6 +297,9 @@ def system_entries_change(entry, entry_ids_loaded, entry_ids_unloaded):
   
 def destroy(entry):
   if entry.config["connect"] and not entry.telegram_stopping:
+    # Notifications waiting for the end of the burst are sent now
+    for chat_id in list(entry.telegram_limits):
+      _burst_flush(entry, chat_id)
     entry.telegram_stopping = True
     entry.telegram_sender_stop.set()
     with entry.telegram_queue_cond:
@@ -319,10 +317,8 @@ def destroy(entry):
 def run(entry):
   if not entry.config["connect"]:
     return
-  for chat_id in list(entry.threshold_lock):
-    with entry.threshold_lock[chat_id]:
-      if len(entry.threshold_queue_collapsed[chat_id]) > 0 and system.time() - entry.threshold_queue_collapsed[chat_id][0][0] >= entry.threshold_duration_max:
-        threshold_queue_collapsed_send(entry, chat_id)
+  for chat_id in list(entry.telegram_limits):
+    _limits_check(entry, chat_id)
 
 def telegram_buffsend(mbuffer = None, message = None, init_entry = None, init_chat_id = None):
   if init_chat_id:
@@ -349,33 +345,134 @@ def notifications_matches(entry, driver, data_passed, data_saved, pattern):
 
 # Effettua l'invio di una notifica (definitiva da topic + message)
 def notifications_send(entry, driver, chat_id, pattern, topic, message, notify_level, notify_type = None):
+  """
+  Notifications over "threshold_level" are sent immediately. The other ones pass through these limits, in order:
+  - an entry with too many notifications (threshold_entry_max) is collapsed: its notifications are kept, and sent together when it calms down
+  - notifications close in time (burst_time) are sent as a single message
+  - if there are too many messages (threshold_max) all of them are collapsed
+  """
   if driver == entry.config["notifications_client_id"] and entry.config["connect"]:
     #logging.debug("{id}> sending telegram message ...".format(id = entry.id))
-    
+    text = notification_text(entry, topic, message, notify_level, notify_type)
     if entry.threshold_level >= 0 and notify_level in notifications_levels and notifications_levels[notify_level] <= entry.threshold_level:
-      if not chat_id in entry.threshold_lock:
-        entry.threshold_lock[chat_id] = threading.Lock()
-        entry.threshold_collapsed[chat_id] = False
-        entry.threshold_queue_collapsed[chat_id] = []
-        entry.threshold_queue_win[chat_id] = []
-      
-      with entry.threshold_lock[chat_id]:
-        entry.threshold_queue_win[chat_id] = [x for x in entry.threshold_queue_win[chat_id] if system.time() - x < entry.threshold_duration]
-        entry.threshold_queue_win[chat_id].append(system.time())
-        if entry.threshold_collapsed[chat_id] and len(entry.threshold_queue_win[chat_id]) <= entry.threshold_max / 2:
-          threshold_queue_collapsed_send(entry, chat_id)
-          entry.threshold_collapsed[chat_id] = False
-          _send(entry, chat_id, _("Stopped collapsing messages."))
+      limits = _limits(entry, chat_id)
+      with limits['lock']:
+        item = { 'time': system.time(), 'level': notify_level, 'topic': topic, 'text': text }
+        if not _limits_entry_collapse(entry, chat_id, limits, item):
+          _burst_add(entry, chat_id, limits, item)
+    else:
+      _send(entry, chat_id, text)
 
-        elif not entry.threshold_collapsed[chat_id] and len(entry.threshold_queue_win[chat_id]) > entry.threshold_max:
-          entry.threshold_collapsed[chat_id] = True
-          _send(entry, chat_id, _("Started collapsing messages..."))
-          
-        if entry.threshold_collapsed[chat_id]:
-          entry.threshold_queue_collapsed[chat_id].append([system.time(), notify_level, topic, notification_text(entry, topic, message, notify_level, notify_type)])
-          return
-    
-    _send(entry, chat_id, notification_text(entry, topic, message, notify_level, notify_type))
+def _limits_init(entry):
+  entry.threshold_level = notifications_levels[entry.config["threshold_level"]] if entry.config["threshold_level"] in notifications_levels else -1
+  entry.threshold_entry_max = entry.config["threshold_entry_max"]
+  entry.threshold_max = entry.config["threshold_max"]
+  entry.threshold_duration = utils.read_duration(entry.config["threshold_duration"])
+  entry.threshold_duration_max = utils.read_duration(entry.config["threshold_duration_max"])
+  entry.burst_time = utils.read_duration(entry.config["burst_time"])
+  entry.telegram_limits = {} # State of the limits, by chat_id
+  entry.telegram_limits_lock = threading.Lock()
+
+def _limits_counter(caption = None):
+  # times: of the last notifications (or messages), queue: the collapsed ones
+  return { 'caption': caption, 'times': [], 'collapsed': False, 'queue': [] }
+
+def _limits(entry, chat_id):
+  chat_id = str(chat_id) # It's a string in subscriptions, a number in commands
+  with entry.telegram_limits_lock:
+    if chat_id not in entry.telegram_limits:
+      entry.telegram_limits[chat_id] = { 'lock': threading.RLock(), 'burst': [], 'all': _limits_counter(), 'entries': {} }
+    return entry.telegram_limits[chat_id]
+
+def _limits_count(entry, chat_id, counter, max_count, add = False):
+  """
+  Updates a counter (adding one, if requested). When it's calm again (half of the limit) its collapsed notifications are sent
+  @return True if it's over the limit from now
+  """
+  now = system.time()
+  counter['times'] = [t for t in counter['times'] if now - t < entry.threshold_duration]
+  if add:
+    counter['times'].append(now)
+  if counter['collapsed'] and len(counter['times']) <= max_count / 2:
+    counter['collapsed'] = False
+    _collapsed_send(entry, chat_id, counter, stopped = True)
+  elif not counter['collapsed'] and len(counter['times']) > max_count:
+    counter['collapsed'] = True
+    return True
+  return False
+
+def _limits_entry_collapse(entry, chat_id, limits, item):
+  """
+  @return True if the notification is collapsed, because its entry has too many notifications
+  """
+  if not entry.threshold_entry_max:
+    return False
+  key, caption = notification_entry(item['topic'])
+  if key not in limits['entries']:
+    limits['entries'][key] = _limits_counter(caption)
+  counter = limits['entries'][key]
+  if _limits_count(entry, chat_id, counter, entry.threshold_entry_max, add = True):
+    _burst_add(entry, chat_id, limits, { 'time': item['time'], 'level': None, 'topic': item['topic'], 'text': _("Started collapsing messages of {caption}...").format(caption = caption) })
+  if counter['collapsed']:
+    counter['queue'].append(item)
+  return counter['collapsed']
+
+def _burst_add(entry, chat_id, limits, item):
+  limits['burst'].append(item)
+  if not entry.burst_time:
+    _burst_flush(entry, chat_id)
+  elif len(limits['burst']) == 1:
+    node.entry_invoke_delayed(entry, 'telegram_burst_' + str(chat_id), entry.burst_time, _burst_flush, chat_id)
+
+def _burst_flush(entry, chat_id):
+  """
+  Sends the notifications of the burst, as a single message (that is also a single one for "threshold_max")
+  """
+  limits = _limits(entry, chat_id)
+  with limits['lock']:
+    burst = limits['burst']
+    limits['burst'] = []
+    if not burst:
+      return
+    if entry.threshold_max:
+      if _limits_count(entry, chat_id, limits['all'], entry.threshold_max, add = True):
+        _send(entry, chat_id, _("Started collapsing messages..."))
+      if limits['all']['collapsed']:
+        limits['all']['queue'].extend(burst)
+        return
+    if len(burst) == 1:
+      _send(entry, chat_id, burst[0]['text'])
+    else:
+      _b = telegram_buffsend(init_entry = entry, init_chat_id = chat_id)
+      for item in burst:
+        telegram_buffsend(_b, item['text'])
+      telegram_buffsend(_b)
+
+def _limits_check(entry, chat_id):
+  """
+  Periodic check: sends the collapsed notifications if there are no more too many of them, or if they are waiting for too long
+  """
+  limits = _limits(entry, chat_id)
+  with limits['lock']:
+    for counter, max_count in [(limits['entries'][k], entry.threshold_entry_max) for k in limits['entries']] + [(limits['all'], entry.threshold_max)]:
+      _limits_count(entry, chat_id, counter, max_count)
+      if counter['queue'] and system.time() - counter['queue'][0]['time'] >= entry.threshold_duration_max:
+        _collapsed_send(entry, chat_id, counter)
+    # Forget the entries with nothing recent
+    limits['entries'] = { k: c for k, c in limits['entries'].items() if c['times'] or c['queue'] or c['collapsed'] }
+
+def notification_entry(topic):
+  """
+  @return (id, caption) of the entry publishing the topic: a device can have more topics (its health, its status ...). If it's not known, or there are many of them, the topic is used
+  """
+  try:
+    publishers = system.entries_publishers_of(topic)
+    if len(publishers) == 1:
+      entry_id = list(publishers)[0]
+      return entry_id, publishers[entry_id]['entry'].caption
+  except Exception:
+    logging.exception("TELEGRAM> error looking for the entry of {topic}".format(topic = topic))
+  return topic, topic
 
 def notification_text(entry, topic, message, notify_level, notify_type = None):
   """
@@ -400,39 +497,39 @@ def notification_ip(topic):
     logging.exception("TELEGRAM> error looking for the ip address of {topic}".format(topic = topic))
   return None
 
-def threshold_queue_collapsed_send(entry, chat_id, summary = True, messages = True, reset = True):
-  if chat_id in entry.threshold_queue_collapsed and len(entry.threshold_queue_collapsed[chat_id]):
-    _b = telegram_buffsend(init_entry = entry, init_chat_id = chat_id)
-    if summary:
-      by_level = {}
-      c = 0
-      for x in entry.threshold_queue_collapsed[chat_id]:
-        c += 1
-        if notifications_levels[x[1]] not in by_level:
-          by_level[notifications_levels[x[1]]] = { 't': x[1], 'c': 0, 'from': {}}
-        by_level[notifications_levels[x[1]]]['c'] += 1
-        if x[2] not in by_level[notifications_levels[x[1]]]['from']:
-          by_level[notifications_levels[x[1]]]['from'][x[2]] = 0
-        by_level[notifications_levels[x[1]]]['from'][x[2]] += 1
-          
-      telegram_buffsend(_b, _("Collapsed messages") + ': ' + str(c))
-      for l in sorted(by_level.keys(), reverse = True):
-        telegram_buffsend(_b, '- ' + by_level[l]['t'] + ': ' + str(by_level[l]['c']) + ' (' + ', '.join([(x + ': ' + str(by_level[l]['from'][x])) for x in by_level[l]['from']]) + ')')
-      if messages:
-        telegram_buffsend(_b, '')
-    else:
-      telegram_buffsend(_b, _("Collapsed messages") + ':')
-    
-    if messages:
-      for x in entry.threshold_queue_collapsed[chat_id]:
-        telegram_buffsend(_b, utils.strftime(x[0]) + "> " + x[3])
+def _collapsed_send(entry, chat_id, counter, stopped = False):
+  """
+  Sends the collapsed notifications of a counter, and clears them
+  @param stopped True if the next ones will not be collapsed
+  """
+  queue = counter['queue']
+  counter['queue'] = []
+  title = ''
+  if stopped:
+    title = _("Stopped collapsing messages of {caption}.").format(caption = counter['caption']) if counter['caption'] else _("Stopped collapsing messages.")
+  elif counter['caption']:
+    title = counter['caption'] + '.'
+  if queue:
+    _collapsed_send_items(entry, chat_id, queue, title)
+  elif title:
+    _send(entry, chat_id, title)
 
-    telegram_buffsend(_b)
-    
-    if reset:
-      entry.threshold_queue_collapsed[chat_id] = []
-  else:
-    _send(entry, chat_id, _("No collapsed messages"))
+def _collapsed_send_items(entry, chat_id, items, title = ''):
+  _b = telegram_buffsend(init_entry = entry, init_chat_id = chat_id)
+  by_level = {}
+  count = 0
+  for item in items:
+    if item['level']: # Not set for the messages of this module ("Started collapsing ...")
+      count += 1
+      topics = by_level.setdefault(item['level'], {})
+      topics[item['topic']] = (topics[item['topic']] if item['topic'] in topics else 0) + 1
+  telegram_buffsend(_b, (title + ' ' if title else '') + _("Collapsed messages") + ': ' + str(count))
+  for level in sorted(by_level, key = lambda l: notifications_levels[l], reverse = True):
+    telegram_buffsend(_b, '- ' + level + ': ' + str(sum(by_level[level].values())) + ' (' + ', '.join([topic + ': ' + str(by_level[level][topic]) for topic in by_level[level]]) + ')')
+  telegram_buffsend(_b, '')
+  for item in items:
+    telegram_buffsend(_b, utils.strftime(item['time']) + "> " + item['text'])
+  telegram_buffsend(_b)
 
 def telegram_help_handler(entry, update, context):
   # https://core.telegram.org/bots/api#sendmessage
@@ -455,7 +552,17 @@ def telegram_show_setcommands_handler(entry, update, context):
   telegram_buffsend(_b)
   
 def telegram_collapsed_handler(entry, update, context):
-  threshold_queue_collapsed_send(entry, update.effective_chat.id)
+  chat_id = update.effective_chat.id
+  items = []
+  limits = _limits(entry, chat_id)
+  with limits['lock']:
+    for counter in [limits['all']] + list(limits['entries'].values()):
+      items += counter['queue']
+      counter['queue'] = []
+  if items:
+    _collapsed_send_items(entry, chat_id, sorted(items, key = lambda item: item['time']))
+  else:
+    _send(entry, chat_id, _("No collapsed messages"))
 
 def telegram_notify_sub_handler(entry, update, context):
   message = update.message or update.edited_message

@@ -61,22 +61,143 @@ class TelegramNotificationTest(NodeTestCase):
     self.entry('telegram').config['ip_level'] = ''
     self.assertNotIn('[', self.text('critical'))
 
-  def test_collapsed_messages(self):
-    e = self.entry('telegram')
-    e.config['connect'] = True
-    e.threshold_level, e.threshold_max, e.threshold_duration, e.threshold_duration_max = 60, 1, 3600, 3600
-    e.threshold_lock, e.threshold_collapsed, e.threshold_queue_collapsed, e.threshold_queue_win = {}, {}, {}, {}
-    try:
-      with mock.patch.object(e.module, '_send') as send:
-        for i in range(3):
-          e.module.notifications_send(e, 'telegram', '1', '#', 'device/cam/health', 'msg' + str(i), 'warn')
-        e.module.threshold_queue_collapsed_send(e, '1')
-    finally:
-      e.config['connect'] = False
-    sent = [c.args[2] for c in send.call_args_list]
-    self.assertEqual(sent[0], '\U0001f7e0 msg0 (warn notification from device/cam/health)')
-    self.assertIn('> \U0001f7e0 msg1 (warn notification from device/cam/health)\n', sent[-1])
-    self.assertEqual(sent[-1].count('notification from'), 2)
+@unittest.skipIf(telegram is None, 'python-telegram-bot not installed')
+class TelegramLimitsTest(NodeTestCase):
+  entries = [
+    { 'module': 'health', 'config': { 'health-checker-secs': .05 } },
+    { 'module': 'telegram', 'config': { 'connect': False } },
+    { 'device': 'cam', 'caption': 'Camera', 'publish': { 'cam/status': { 'type': 'string' } } },
+  ] + [ { 'device': 'dev' + str(i) } for i in range(20) ]
+
+  def setUp(self):
+    super().setUp()
+    system.time_pause()
+    self.e = self.entry('telegram')
+    self.m = self.e.module
+    self.e.config['connect'] = True
+    self.limits()
+    self.sent = []
+    self.timers = []
+    for p in [
+      mock.patch.object(self.m, '_send', side_effect = lambda entry, chat_id, text, reply_to_message_id = None: self.sent.append(text)),
+      mock.patch.object(self.m.node, 'entry_invoke_delayed', side_effect = lambda entry, key, delay, method, *args: self.timers.append((delay, lambda: method(entry, *args)))),
+    ]:
+      p.start()
+      self.addCleanup(p.stop)
+
+  def tearDown(self):
+    self.e.config['connect'] = False
+    system.time_resume()
+    super().tearDown()
+
+  def limits(self, **config):
+    self.e.config.update(config)
+    self.m._limits_init(self.e)
+
+  def notify(self, message, topic = 'device/cam/health', level = 'warn', notify_type = None):
+    self.m.notifications_send(self.e, 'telegram', '1', '#', topic, message, level, notify_type)
+
+  def burst_end(self):
+    timers, self.timers[:] = list(self.timers), []
+    for delay, f in timers:
+      f()
+
+  def test_burst_is_a_single_message(self):
+    for i in range(13):
+      self.notify('dead' + str(i), 'device/dev' + str(i) + '/health')
+    self.assertEqual((self.sent, [delay for delay, f in self.timers]), ([], [60]))
+    self.burst_end()
+    self.assertEqual(len(self.sent), 1)
+    self.assertEqual([l.split(' ')[1] for l in self.sent[0].strip().split('\n')], ['dead' + str(i) for i in range(13)])
+    # The burst counts as a single message, and the next one has its own timer
+    self.assertEqual(len(self.e.telegram_limits['1']['all']['times']), 1)
+    self.notify('alone')
+    self.burst_end()
+    self.assertEqual(self.sent[1:], ['\U0001f7e0 alone (warn notification from device/cam/health)'])
+
+  def test_higher_levels_are_immediate(self):
+    self.limits(threshold_max = 1, threshold_entry_max = 1)
+    for i in range(5):
+      self.notify('fire' + str(i), level = 'critical')
+    self.notify('err', level = 'error')
+    self.assertEqual((len(self.sent), self.timers), (6, []))
+
+  def test_entry_limit(self):
+    self.limits(burst_time = 0, threshold_max = 0)
+    # The limit is for all the topics of an entry
+    for i in range(3):
+      self.notify('health' + str(i))
+      self.notify('status' + str(i), 'cam/status')
+    self.assertEqual(len(self.sent), 5)
+    self.assertEqual(self.sent[4], 'Started collapsing messages of Camera...')
+    # The other entries are not collapsed
+    self.notify('other', 'device/dev1/health')
+    self.assertIn('other', self.sent[5])
+    # Nothing until it calms down
+    system.time_offset(3600)
+    self.m.run(self.e)
+    self.assertEqual(len(self.sent), 6)
+    system.time_offset(3 * 3600 + 1)
+    self.m.run(self.e)
+    self.assertEqual(len(self.sent), 7)
+    self.assertTrue(self.sent[6].startswith('Stopped collapsing messages of Camera. Collapsed messages: 2\n- warn: 2 (device/cam/health: 1, cam/status: 1)\n'))
+    self.assertIn('> \U0001f7e0 health2 (warn', self.sent[6])
+    self.m.run(self.e)
+    self.assertEqual(self.e.telegram_limits['1']['entries'], {})
+    self.notify('again')
+    self.assertIn('again', self.sent[7])
+
+  def test_entry_always_noisy_is_sent_after_duration_max(self):
+    self.limits(burst_time = 0, threshold_max = 0)
+    for i in range(30):
+      self.notify('msg' + str(i))
+      system.time_offset(1800)
+      self.m.run(self.e)
+    self.assertEqual(self.sent[5].split('\n')[0], 'Camera. Collapsed messages: ' + str(self.sent[5].count('notification from')))
+    self.assertTrue(all(c['collapsed'] for c in self.e.telegram_limits['1']['entries'].values()))
+
+  def test_global_limit(self):
+    self.limits(burst_time = 0, threshold_max = 4)
+    for i in range(7):
+      self.notify('msg' + str(i), 'device/dev' + str(i) + '/health')
+    self.assertEqual(len(self.sent), 5)
+    self.assertEqual(self.sent[4], 'Started collapsing messages...')
+    system.time_offset(4 * 3600)
+    self.m.run(self.e)
+    self.assertTrue(self.sent[5].startswith('Stopped collapsing messages. Collapsed messages: 3\n'))
+
+  def test_collapsed_command(self):
+    self.limits(burst_time = 0, threshold_entry_max = 1, threshold_max = 2)
+    for i in range(3):
+      self.notify('a' + str(i))
+      self.notify('b' + str(i), 'device/dev1/health')
+      system.time_offset(1)
+    self.sent.clear()
+    update = mock.Mock()
+    update.effective_chat.id = 1 # A number, in the subscriptions it's a string
+    self.m.telegram_collapsed_handler(self.e, update, None)
+    self.assertEqual([x for x in ['a1', 'b1', 'a2', 'b2'] if x + ' (warn' in self.sent[0]], ['a1', 'b1', 'a2', 'b2'])
+    self.assertIn('Collapsed messages: 4\n', self.sent[0])
+    self.m.telegram_collapsed_handler(self.e, update, None)
+    self.assertEqual(self.sent[1:], ['No collapsed messages'])
+
+  def test_limits_disabled(self):
+    self.limits(threshold_level = '')
+    for i in range(20):
+      self.notify('msg' + str(i))
+    self.assertEqual((len(self.sent), self.timers), (20, []))
+
+  def test_burst_is_sent_by_the_real_timer(self):
+    self.limits(burst_time = '1s')
+    mock.patch.stopall()
+    with mock.patch.object(self.m, '_send') as send:
+      self.notify('a')
+      self.notify('b')
+      self.assertEqual(send.call_count, 0)
+      end = time.time() + 5
+      while not send.call_count and time.time() < end:
+        time.sleep(.05)
+      self.assertEqual(send.call_count, 1)
 
 @unittest.skipIf(telegram is None, 'python-telegram-bot not installed')
 class TelegramAuthorizationTest(NodeTestCase):

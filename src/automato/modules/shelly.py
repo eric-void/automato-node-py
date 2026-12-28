@@ -78,7 +78,7 @@ def entry_install(installer_entry, entry, conf):
     'events': {
       'output': 'js:payload == "on" ? ({value: 1, port: matches[1]}) : (payload == "off" || payload == "overpower" ? ({value: 0, port: matches[1]}) : false)',
     },
-    'check_interval': '1m',
+    'check_interval': '2m', # The state is published every 30 seconds, but wifi can lose some of them: health considers it missing after twice this time
   }
   definition_extra['events']['output:init'] = {'port:def': t['output_port:def'], 'value:def': t['relay:def']}
   if t['relay_name'] == 'light': # Used by dinner

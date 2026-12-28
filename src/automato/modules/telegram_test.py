@@ -116,6 +116,8 @@ def test_init():
         "allowed_chats": [ CHAT_ID ],
         "api_base_url": "http://127.0.0.1:" + str(fake.port) + "/bot",
         "threshold_level": "info",
+        "burst_time": 0,
+        "threshold_entry_max": 0,
         "threshold_max": 3,
       }},
     ],

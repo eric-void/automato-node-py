@@ -274,9 +274,15 @@ In the entry definition, besides `host`, `protocol` (`tcp`, `rtsp`, `http`), `po
 | `quick_commands` | Let chats query topics with short commands |
 | `icons` | Icon at the beginning of notifications, by [type](https://github.com/eric-void/automato-core-py/blob/master/docs/notifications.md#types) (default: 🟢 `recovery`, 🔵 `event`), or by level for the other ones (default: ⚪ `debug`, 🔵 `info`, 🟠 `warn`, 🔴 `error`, 🚨 `critical`); `{}` disables them |
 | `ip_level` | Notifications of this level or higher (default `warn`) contain the last known IP address of the device, from the `connected` event of `net_sniffer`; empty disables it |
-| `threshold_level`, `threshold_max`, `threshold_duration`, `threshold_duration_max` | Anti-flood: above `threshold_max` messages of at least `threshold_level` in `threshold_duration`, messages are collapsed |
+| `threshold_level` | The limits below apply to notifications up to this level (default `warn`); the higher ones are always sent immediately. Empty disables the limits |
+| `burst_time` | Notifications are sent together this time after the first one (default `60s`), as a single message; `0` disables it |
+| `threshold_entry_max` | Over this number of notifications of the same entry (default `4`) in `threshold_duration`, the ones of that entry are collapsed; `0` disables it |
+| `threshold_max` | Over this number of messages (default `12`) in `threshold_duration`, all of them are collapsed; `0` disables it |
+| `threshold_duration`, `threshold_duration_max` | Period considered by the limits (default `4h`), and longest wait of a collapsed notification (default `12h`) |
 
 Messages are sent in background: if Telegram can't be reached they wait in memory (up to `send_queue_max`, default `500`) and are sent when it works again, with their original time.
+
+Collapsed notifications are kept, and sent as a single message when their number in `threshold_duration` is down to half of the limit, or after `threshold_duration_max`. `/collapsed` shows them immediately.
 
 In an allowed chat, `/help` lists the commands and `/notify_sub <level>/<topic>` subscribes the chat to notifications: `/notify_sub warn_` sends warnings and higher levels, `_` stands for any.
 
