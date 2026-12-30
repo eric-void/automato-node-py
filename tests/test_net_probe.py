@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 
 import json
+import logging
 import socket
 import threading
 import time
@@ -231,6 +232,40 @@ class NetProbeStateTest(NodeTestCase):
     out = self.run_checks('router', [OK, OK])
     groups = [p for t, p in out if t.endswith('/group')]
     self.assertEqual([(p['value'], p['changed']) for p in groups], [(1, True)])
+
+  def groups(self, out):
+    return [p for t, p in out if t.endswith('/group')]
+
+  def test_group_down_time_is_faster_than_the_entries(self):
+    self.probe.config['groups']['line']['down_time'] = '30s'
+    self.target('camera')['down_time'] = 90
+    self.run_checks('router', [OK])
+    self.run_checks('camera', [OK])
+    # the camera alone, failing for longer than the down_time of the group: nothing happens
+    out = self.run_checks('camera', [FAIL] * 10 + [OK])
+    self.assertEqual(self.groups(out), [])
+    self.assertEqual([(p['value'], p['glitch']) for p in self.reachable(out)], [(1, True)])
+    # both of them: the group is down when the last one has been failing for 30s, before the camera is down on its own
+    self.run_checks('router', [FAIL] * 7)
+    self.assertEqual(self.target('router')['value'], 0)
+    out = self.run_checks('camera', [FAIL] * 6)
+    self.assertEqual(self.groups(out), [])
+    out = self.run_checks('camera', [FAIL])
+    self.assertEqual([(p['value'], p['changed'], p['up']) for p in self.groups(out)], [(0, True, 0)])
+    self.assertEqual(self.target('camera')['value'], 1)
+    self.assertEqual(self.notified('critical')[-1][0], 'Back line: ALL the devices do not answer (Camera: down, Router: down)')
+    # published once
+    self.assertEqual(self.groups(self.run_checks('camera', [FAIL] * 3)), [])
+    out = self.run_checks('camera', [OK])
+    self.assertEqual([(p['value'], p['changed']) for p in self.groups(out)], [(1, True)])
+
+  def test_group_with_unknown_entry_is_logged_once(self):
+    self.probe.config['groups']['line'].update({ 'down_time': '30s', 'entries': ['camera', 'router', 'nothing'] })
+    logging.disable(logging.NOTSET) # disabled by NodeTestCase
+    with self.assertLogs(level = 'ERROR') as logs:
+      self.run_checks('camera', [OK] * 5)
+      self.run_checks('router', [OK] * 5)
+    self.assertEqual(len([l for l in logs.output if 'is not checked by net_probe' in l]), 1)
 
 class NetProbeThreadTest(NodeTestCase):
   def setUp(self):

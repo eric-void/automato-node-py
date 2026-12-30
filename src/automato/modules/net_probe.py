@@ -24,6 +24,8 @@ Entry definition:
 
 Published on the entry: "@/reachable" with event "reachable" { value: 0|1, changed, glitch, quiet, failures, duration, [latency_ms], [error] }
 Module config "groups": { "NAME": { "caption": "...", "entries": ["entry_id", ...] } } publishes "./net_probe/group" (event "reachable" with port = NAME): value 0 when all the entries of the group are down.
+With "down_time" in the group, an entry that has been failing for that time counts as down for the group even if its own "down_time" is longer: devices with an unstable
+connection can have a long "down_time", and the group (all of them failing at the same time, much less likely by chance) can still be fast.
 """
 
 import logging
@@ -48,7 +50,7 @@ definition = {
     'down_time': '15s', # ... and minimum time from the first failed check
     'up_successes': 2, # consecutive good checks needed to consider a target up again
     'publish_every': '10m', # the state is published again after this time, even if not changed
-    'groups': {}, # NAME: { "caption": "...", "entries": [ENTRY_ID, ...] }
+    'groups': {}, # NAME: { "caption": "...", "entries": [ENTRY_ID, ...], "down_time": "30s" (optional) }
   },
   'publish': {
     './net_probe/group': {
@@ -74,6 +76,7 @@ DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
 def load(installer_entry):
   installer_entry.net_probe_targets = {} # entry_id: target
   installer_entry.net_probe_groups = {} # name: { 'value': None|0|1 }
+  installer_entry.net_probe_groups_missing = set() # (name, entry_id) already logged
   installer_entry.net_probe_lock = threading.RLock()
   installer_entry.net_probe_started = False
 
@@ -272,21 +275,42 @@ def check(installer_entry, target, result = None):
     entry = system.entry_get(target['entry_id'])
     if entry:
       entry.publish('@/reachable', data)
-  if target['value'] != prev_value:
+  if target['value'] != prev_value or _in_timed_group(installer_entry, target['entry_id']):
     groups_check(installer_entry)
   return data
 
+def _in_timed_group(installer_entry, entry_id):
+  """
+  The entry is in a group with its own "down_time": the state of the group can change even if the state of the entry doesn't
+  """
+  for group in (installer_entry.config['groups'] or {}).values():
+    if group.get('down_time'):
+      for member_id in group.get('entries', []):
+        entry = system.entry_get(member_id)
+        if entry and entry.id == entry_id:
+          return True
+  return False
+
+def _group_member_value(target, down_time, now):
+  if target['value'] == 1 and down_time and target['failures'] >= target['down_failures'] and now - target['first_failure'] >= down_time:
+    return 0
+  return target['value']
+
 def groups_check(installer_entry):
+  now = system.time()
   for name, group in (installer_entry.config['groups'] or {}).items():
     members = []
+    down_time = utils.read_duration(group['down_time']) if group.get('down_time') else 0
     with installer_entry.net_probe_lock:
       for entry_id in group.get('entries', []):
         entry = system.entry_get(entry_id)
         target = installer_entry.net_probe_targets.get(entry.id) if entry else None
         if not target:
-          logging.error("#{id}> net_probe group {name}: {entry} is not checked by net_probe".format(id = installer_entry.id, name = name, entry = entry_id))
+          if (name, entry_id) not in installer_entry.net_probe_groups_missing: # groups can be checked every few seconds
+            installer_entry.net_probe_groups_missing.add((name, entry_id))
+            logging.error("#{id}> net_probe group {name}: {entry} is not checked by net_probe".format(id = installer_entry.id, name = name, entry = entry_id))
           continue
-        members.append((entry, target['value']))
+        members.append((entry, _group_member_value(target, down_time, now)))
       if not members or any(v is None for e, v in members):
         continue
       up = len([1 for e, v in members if v == 1])
